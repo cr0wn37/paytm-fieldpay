@@ -1,26 +1,348 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* ==========================================
+   FIELDPay — Design Tokens
+   ========================================== */
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), Arial, Helvetica, sans-serif;
+
+  /* Brand */
+  --color-paytm-navy: #002970;
+  --color-paytm-cyan: #00baf2;
+  --color-paytm-blue: #0052cc;
+  --color-paytm-light: #eaf8ff;
+  --color-paytm-hover: #001e54;
+
+  /* Application surfaces */
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1f5f9;
+  --color-surface-hover: #f8fafc;
+
+  /* Typography */
+  --color-ink: #0f172a;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #64748b;
+  --color-ink-subtle: #94a3b8;
+
+  /* Borders */
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+
+  /* Green — Verified */
+  --color-verified: #047857;
+  --color-verified-bg: #ecfdf5;
+  --color-verified-border: #a7f3d0;
+
+  /* Yellow — Quick Check */
+  --color-review: #b45309;
+  --color-review-bg: #fffbeb;
+  --color-review-border: #fde68a;
+
+  /* Red — Flagged */
+  --color-flagged: #be123c;
+  --color-flagged-bg: #fff1f2;
+  --color-flagged-border: #fecdd3;
+
+  /* Information */
+  --color-info: #1d4ed8;
+  --color-info-bg: #eff6ff;
+  --color-info-border: #bfdbfe;
+
+  /* Shadows */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-popover:
+    0 4px 6px -2px rgba(15, 23, 42, 0.04),
+    0 12px 24px -4px rgba(15, 23, 42, 0.08);
+  --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.08);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* ==========================================
+   Global Foundation
+   ========================================== */
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  min-height: 100%;
+  background-color: #f8fafc;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100vh;
+  margin: 0;
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-family:
+    var(--font-inter),
+    Arial,
+    Helvetica,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+::selection {
+  background-color: #cceffc;
+  color: #002970;
+}
+
+/* ==========================================
+   Interactive Elements
+   ========================================== */
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+button:not(:disabled),
+select:not(:disabled),
+[role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: 2px solid #0052cc;
+  outline-offset: 3px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+textarea {
+  resize: vertical;
+}
+
+/* ==========================================
+   Financial Data & Typography
+   ========================================== */
+
+.amount {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  letter-spacing: -0.025em;
+}
+
+.data-number {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+.section-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+}
+
+.section-description {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  color: #64748b;
+}
+
+/* ==========================================
+   Shared Application Surfaces
+   ========================================== */
+
+.fieldpay-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.fieldpay-divider {
+  height: 1px;
+  width: 100%;
+  background-color: #e2e8f0;
+}
+
+.fieldpay-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-size: 14px;
+  line-height: 1.5;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.fieldpay-input:hover:not(:disabled) {
+  border-color: #cbd5e1;
+}
+
+.fieldpay-input:focus {
+  outline: none;
+  border-color: #0052cc;
+  box-shadow: 0 0 0 3px rgba(0, 82, 204, 0.1);
+}
+
+.fieldpay-input:disabled {
+  background-color: #f1f5f9;
+  color: #64748b;
+}
+
+.fieldpay-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+}
+
+/* ==========================================
+   Scrollbars
+   ========================================== */
+
+.fieldpay-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.fieldpay-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.fieldpay-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.fieldpay-scroll::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 999px;
+}
+
+.fieldpay-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
+.hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ==========================================
+   Subtle Motion
+   ========================================== */
+
+@keyframes fieldpay-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fieldpay-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fieldpay-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-fieldpay-fade {
+  animation: fieldpay-fade-in 150ms ease-out;
+}
+
+.animate-fieldpay-up {
+  animation: fieldpay-slide-up 180ms ease-out;
+}
+
+.animate-fieldpay-drawer {
+  animation: fieldpay-slide-in 220ms ease-out;
+}
+
+/* ==========================================
+   Mobile Accessibility
+   ========================================== */
+
+@media (max-width: 768px) {
+  .fieldpay-input {
+    min-height: 48px;
+    font-size: 16px;
+  }
+}
+
+/* ==========================================
+   Reduced Motion Accessibility
+   ========================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
