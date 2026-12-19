@@ -1,6 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import {
+  useState,
+  useLayoutEffect,
+} from "react";
+
+import {
+  isDriverOperational,
+} from "../../../lib/driverLifecycleEngine";
 
 import {
   BarChart,
@@ -70,10 +77,31 @@ function FuelDriftChart() {
     selectDriver,
   } = useFieldPay();
 
-  const {
-    vehicles,
-    flagged,
-  } = useFuelAnalytics();
+ const {
+  vehicles: allVehicleAnalytics,
+} = useFuelAnalytics();
+
+const vehicles = allVehicleAnalytics.filter(
+  (vehicle) =>
+    vehicle.totalDistanceKm > 0 &&
+    vehicle.totalDieselSpend > 0 &&
+    vehicle.status !== "INSUFFICIENT_DATA"
+);
+
+const flagged = vehicles.filter(
+  (vehicle) =>
+    vehicle.status === "FLAGGED"
+);
+
+const vehiclesAwaitingHistory =
+  state.vehicles.filter(
+    (vehicle) =>
+      vehicle.isActive &&
+      !vehicles.some(
+        (item) =>
+          item.vehicleId === vehicle.id
+      )
+  ).length;
 
   const [unit, setUnit] = useState<
     "perKm" | "per100Km"
@@ -94,6 +122,21 @@ function FuelDriftChart() {
   );
 
   const chartData = vehicles.map((vehicle) => {
+    const assignedDriver = state.drivers.find(
+  (driver) =>
+    driver.id === vehicle.driverId
+);
+
+const driverName =
+  assignedDriver?.name ??
+  `Van ${vehicle.fleetNumber}`;
+
+const firstName =
+  driverName.trim().split(/\s+/)[0];
+
+const registrationSuffix =
+  vehicle.vehicleNumber.slice(-4);
+
     const actual =
       unit === "perKm"
         ? toRupees(vehicle.averageCostPerKm)
@@ -110,7 +153,15 @@ function FuelDriftChart() {
         : Number((baseline * 100).toFixed(2));
 
     return {
-      name: `Van ${vehicle.fleetNumber}`,
+      name: `${firstName} · ${registrationSuffix}`,
+
+      driverName,
+
+      firstName,
+
+      registrationSuffix,
+
+      fleetNumber: vehicle.fleetNumber,
 
       normal:
         vehicle.status === "FLAGGED"
@@ -221,7 +272,40 @@ function FuelDriftChart() {
 
         {/* Recharts Bar Chart */}
 
-        <div className="mt-5 h-[245px] w-full px-2 sm:px-4">
+        {vehicles.length === 0 && (
+          <div className="mx-5 my-5 flex min-h-[220px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-5 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-paytm-navy shadow-sm">
+              <Fuel size={22} />
+            </div>
+
+            <h3 className="mt-4 text-sm font-semibold text-ink">
+              Building fuel history
+            </h3>
+
+            <p className="mt-1.5 max-w-sm text-xs leading-5 text-ink-muted">
+              Fuel comparisons will appear once
+              sufficient trip and diesel expense
+              data is available.
+            </p>
+          </div>
+        )}
+
+        <div
+          className={cn(
+            "fieldpay-scroll mt-5 w-full overflow-x-auto px-2 sm:px-4",
+
+            vehicles.length === 0 && "hidden"
+          )}
+        >
+          <div
+            className="h-[260px] w-full"
+            style={{
+              minWidth: Math.max(
+                520,
+                chartData.length * 120
+              ),
+            }}
+          >
           <ResponsiveContainer
             width="100%"
             height="100%"
@@ -248,10 +332,13 @@ function FuelDriftChart() {
                 dataKey="name"
                 axisLine={false}
                 tickLine={false}
+                interval={0}
                 tickMargin={12}
+                height={42}
                 tick={{
-                  fill: "#64748B",
+                  fill: "#475569",
                   fontSize: 12,
+                  fontWeight: 500,
                 }}
               />
 
@@ -271,25 +358,172 @@ function FuelDriftChart() {
 
               <Tooltip
                 cursor={{
-                  fill: "#F8FAFC",
+                  fill: "#F1F5F9",
+                  opacity: 0.6,
                 }}
-                contentStyle={{
-                  borderRadius: 12,
-                  border: "1px solid #E2E8F0",
-                  backgroundColor: "#FFFFFF",
-                  padding: "12px 16px",
-                  boxShadow:
-                    "0 8px 24px rgba(15,23,42,0.08)",
-                  fontSize: 12,
+                content={({ active, payload, label }) => {
+                  if (!active || !payload?.length) {
+                    return null;
+                  }
+
+                  const data = payload[0]?.payload;
+
+                  if (!data) {
+                    return null;
+                  }
+
+                  const expected = Number(
+                    data.expected ?? 0
+                  );
+
+                  const actual =
+                    Number(data.normal ?? 0) +
+                    Number(data.flagged ?? 0);
+
+                  const isFlagged =
+                    Number(data.flagged ?? 0) > 0;
+
+                  const variance =
+                    expected > 0
+                      ? ((actual - expected) / expected) * 100
+                      : null;
+
+                  const difference = actual - expected;
+
+                  const unitLabel =
+                    unit === "perKm" ? "/km" : "/100 km";
+
+                  return (
+                    <div
+                      style={{
+                        backgroundColor: "#FFFFFF",
+                        border: "1px solid #E2E8F0",
+                        borderRadius: 14,
+                        padding: "16px 18px",
+                        minWidth: 220,
+                        boxShadow:
+                          "0 8px 28px rgba(15,23,42,0.10)",
+                      }}
+                    >
+                      {/* Driver and Vehicle Header */}
+
+                    <div className="mb-3 border-b border-slate-100 pb-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-sm font-semibold text-[#0F172A]">
+                          {data.driverName ?? label}
+                        </span>
+
+                        {isFlagged && (
+                          <span className="rounded-md bg-rose-50 px-2 py-1 text-[10px] font-medium text-rose-700">
+                            Review
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1.5 flex items-center gap-1.5">
+                        <Truck
+                          size={13}
+                          className="shrink-0 text-slate-400"
+                        />
+
+                        <span className="text-[11px] text-[#64748B]">
+                          {data.vehicleNumber}
+                          {" · "}
+                          {data.model}
+                        </span>
+                      </div>
+                    </div>
+
+                      {/* Expected Spend */}
+
+                      <div className="mb-2.5 flex items-center justify-between gap-6">
+                        <div className="flex items-center gap-2">
+                          <span className="h-2.5 w-2.5 rounded-[3px] bg-[#CBD5E1]" />
+
+                          <span className="text-xs font-medium text-[#334155]">
+                            Expected spend
+                          </span>
+                        </div>
+
+                        <span className="amount text-[13px] font-semibold text-[#334155]">
+                          ₹{expected.toFixed(2)}
+                        </span>
+                      </div>
+
+                      {/* Actual Spend */}
+
+                      <div className="flex items-center justify-between gap-6">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="h-2.5 w-2.5 rounded-[3px]"
+                            style={{
+                              backgroundColor: isFlagged
+                                ? "#F43F5E"
+                                : "#00BAF2",
+                            }}
+                          />
+
+                          <span className="text-xs font-medium text-[#334155]">
+                            Actual spend
+                          </span>
+                        </div>
+
+                        <span
+                          className="amount text-[13px] font-semibold"
+                          style={{
+                            color: isFlagged
+                              ? "#E11D48"
+                              : "#0369A1",
+                          }}
+                        >
+                          ₹{actual.toFixed(2)}
+                        </span>
+                      </div>
+
+                      {/* Percentage Variance */}
+
+                      <div className="mt-3 border-t border-slate-100 pt-3">
+                        <div className="flex items-center justify-between gap-5">
+                          <span className="text-xs font-medium text-[#475569]">
+                            Variance
+                          </span>
+
+                          <span
+                            className={cn(
+                              "amount rounded-md px-2 py-1 text-xs font-semibold",
+
+                              variance === null
+                                ? "bg-slate-100 text-slate-600"
+                                : isFlagged
+                                  ? "bg-rose-50 text-rose-700"
+                                  : variance > 0
+                                    ? "bg-amber-50 text-amber-700"
+                                    : variance < 0
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-slate-100 text-slate-600"
+                            )}
+                          >
+                            {variance === null
+                              ? "N/A"
+                              : `${variance > 0 ? "+" : ""}${variance.toFixed(1)}%`}
+                          </span>
+                        </div>
+
+                        {variance !== null && (
+                          <p className="mt-2 text-[11px] leading-4 text-[#64748B]">
+                            {Math.abs(difference) < 0.005
+                              ? "Matches expected spend"
+                              : `₹${Math.abs(difference).toFixed(2)}${unitLabel} ${
+                                  difference > 0
+                                    ? "above"
+                                    : "below"
+                                } expected`}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
                 }}
-                labelStyle={{
-                  color: "#0F172A",
-                  fontWeight: 600,
-                  marginBottom: 6,
-                }}
-                formatter={(value) =>
-                  `₹${Number(value).toFixed(2)}`
-                }
               />
 
               <Bar
@@ -323,6 +557,27 @@ function FuelDriftChart() {
             </BarChart>
           </ResponsiveContainer>
         </div>
+      </div>
+
+        {vehiclesAwaitingHistory > 0 &&
+          vehicles.length > 0 && (
+            <div className="mx-5 mb-4 flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2.5 sm:mx-6">
+              <Clock3
+                size={14}
+                className="mt-0.5 shrink-0 text-slate-500"
+              />
+
+              <p className="text-xs leading-5 text-ink-muted">
+                {vehiclesAwaitingHistory}
+                {" "}
+                {vehiclesAwaitingHistory === 1
+                  ? "vehicle is"
+                  : "vehicles are"}
+                {" "}awaiting sufficient trip history
+                for fuel comparison.
+              </p>
+            </div>
+          )}
 
         {/* Fuel Drift Callout */}
 
@@ -340,9 +595,9 @@ function FuelDriftChart() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-[13px] font-semibold text-ink">
-                      Van #{highlightedVehicle.fleetNumber}
-                      {" · "}
                       {highlightedDriver?.name}
+                      {" · "}
+                      {highlightedVehicle.vehicleNumber}
                     </p>
 
                     <Badge
@@ -777,11 +1032,72 @@ function BatchFunding() {
   const shadowMode =
     state.operatingMode === "SHADOW";
 
+    // ============================================================
+    // Copilot → Monday funding confirmation
+    // ============================================================
+
+    useLayoutEffect(() => {
+      function handleCopilotReview(
+        event: Event
+      ) {
+        if (!(event instanceof CustomEvent)) {
+          return;
+        }
+
+        if (
+          event.detail?.action !==
+          "OPEN_FUNDING"
+        ) {
+          return;
+        }
+
+        event.preventDefault();
+
+        if (
+          alreadyFunded ||
+          shadowMode ||
+          !canFund ||
+          preview.totalFundedAmount <= 0
+        ) {
+          document
+            .getElementById(
+              "fieldpay-monday-funding"
+            )
+            ?.scrollIntoView({
+              behavior: "smooth",
+              block: "center",
+            });
+
+          return;
+        }
+
+        // Open confirmation only.
+        // The owner must manually confirm funding.
+
+        setOpen(true);
+      }
+
+      window.addEventListener(
+        "fieldpay:copilot-review",
+        handleCopilotReview
+      );
+
+      return () => {
+        window.removeEventListener(
+          "fieldpay:copilot-review",
+          handleCopilotReview
+        );
+      };
+    }, [
+      alreadyFunded,
+      shadowMode,
+      canFund,
+      preview.totalFundedAmount,
+    ]);
+
   const activeDrivers = state.drivers.filter(
-    (driver) =>
-      driver.isActive &&
-      driver.wallet.isActive
-  );
+  isDriverOperational
+);
 
   const weeklyAllocation = activeDrivers.reduce(
     (total, driver) =>
@@ -888,7 +1204,10 @@ function BatchFunding() {
 
   return (
     <>
-      <section className="fieldpay-card p-5 sm:p-6">
+      <section
+        id="fieldpay-monday-funding"
+        className="fieldpay-card scroll-mt-6 p-5 sm:p-6"
+      >
         {/* Header */}
 
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1248,7 +1567,14 @@ function BatchFunding() {
               {/* Driver Rows */}
 
               <div className="divide-y divide-line">
-                {preview.entries.map((entry) => {
+                {preview.entries
+                .filter((entry) =>
+                  activeDrivers.some(
+                    (driver) =>
+                      driver.id === entry.driverId
+                  )
+                )
+                .map((entry) => {
                   const driver =
                     state.drivers.find(
                       (item) =>

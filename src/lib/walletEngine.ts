@@ -30,6 +30,109 @@ import {
 } from "./utils";
 
 // ============================================================
+// Driver Lifecycle Payment Restrictions
+// ============================================================
+
+export function getDriverPaymentRestriction(
+  driver: Driver
+): PolicyViolation | null {
+  const status = driver.lifecycle?.status;
+
+  if (status === "OFFBOARDED") {
+    return {
+      code: "WALLET_INACTIVE",
+
+      title: "Driver offboarded",
+
+      message:
+        "This driver is no longer authorised to use the merchant wallet.",
+
+      canRequestEmergencyUnlock: false,
+    };
+  }
+
+  if (status === "RECALL_PENDING") {
+    return {
+      code: "WALLET_INACTIVE",
+
+      title: "Balance recall in progress",
+
+      message:
+        "Wallet payments are disabled while the remaining balance is returned to the merchant.",
+
+      canRequestEmergencyUnlock: false,
+    };
+  }
+
+  if (status === "FROZEN") {
+    return {
+      code: "WALLET_INACTIVE",
+
+      title: "Wallet frozen",
+
+      message:
+        "The merchant has suspended Wallet-on-UPI and RuPay card payments.",
+
+      canRequestEmergencyUnlock: false,
+    };
+  }
+
+  if (
+    status === "VERIFICATION_PENDING" ||
+    driver.wallet.kycStatus !==
+      "FULL_KYC_VERIFIED"
+  ) {
+    return {
+      code: "KYC_REQUIRED",
+
+      title: "Verification pending",
+
+      message:
+        "Complete V-CIP verification and programme consent before making payments.",
+
+      canRequestEmergencyUnlock: false,
+    };
+  }
+
+  if (
+    !driver.isActive ||
+    !driver.wallet.isActive
+  ) {
+    return {
+      code: "WALLET_INACTIVE",
+
+      title: "Wallet unavailable",
+
+      message:
+        "This wallet is currently inactive.",
+
+      canRequestEmergencyUnlock: false,
+    };
+  }
+
+  if (
+    driver.lifecycle &&
+    (
+      status !== "ACTIVE" ||
+      !driver.lifecycle.consent.dpdpConsent
+    )
+  ) {
+    return {
+      code: "WALLET_INACTIVE",
+
+      title: "Wallet activation incomplete",
+
+      message:
+        "Complete driver verification and consent before using this wallet.",
+
+      canRequestEmergencyUnlock: false,
+    };
+  }
+
+  return null;
+}
+
+// ============================================================
 // Wallet Engine Result Types
 // ============================================================
 
@@ -259,6 +362,16 @@ export function requestEmergencyUnlock(
     };
   }
 
+  const restriction =
+  getDriverPaymentRestriction(driver);
+
+if (restriction) {
+  return {
+    success: false,
+    message: restriction.message,
+  };
+}
+
   if (!reason.trim()) {
     return {
       success: false,
@@ -397,6 +510,30 @@ export function resolveEmergencyUnlock(
     };
   }
 
+  if (decision === "APPROVED") {
+  const driver = getDriverById(
+    state,
+    request.driverId
+  );
+
+  if (!driver) {
+    return {
+      success: false,
+      message: "Driver not found.",
+    };
+  }
+
+  const restriction =
+    getDriverPaymentRestriction(driver);
+
+  if (restriction) {
+    return {
+      success: false,
+      message: restriction.message,
+    };
+  }
+}
+
   const updatedRequest: EmergencyRequest = {
     ...request,
 
@@ -447,6 +584,18 @@ export function hasValidEmergencyUnlock(
   if (!payment.emergencyRequestId) {
     return false;
   }
+
+  const driver = getDriverById(
+  state,
+  payment.driverId
+);
+
+if (
+  !driver ||
+  getDriverPaymentRestriction(driver)
+) {
+  return false;
+}
 
   const request = state.emergencyRequests.find(
     (item) =>
@@ -521,6 +670,19 @@ export function processWalletPayment(
       violations: [],
     };
   }
+
+  const restriction =
+  getDriverPaymentRestriction(driver);
+
+if (restriction) {
+  return {
+    success: false,
+
+    message: restriction.message,
+
+    violations: [restriction],
+  };
+}
 
   const validation = validatePayment(
     driver,

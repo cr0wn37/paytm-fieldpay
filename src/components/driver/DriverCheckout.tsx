@@ -1106,7 +1106,7 @@ export default function DriverCheckout() {
 
                   label: "Wallet-on-UPI QR",
 
-                  description: "Scan merchant QR",
+                  description: "Recommended up to ₹2,000",
 
                   icon: QrCode,
                 },
@@ -1116,9 +1116,9 @@ export default function DriverCheckout() {
                   label: "RuPay Prepaid Card",
 
                   description:
-                    `Contactless · ${wallet.maskedCardNumber.slice(
-                      -4
-                    )}`,
+                  `Best above ₹2,000 · ••${wallet.maskedCardNumber.slice(
+                    -4
+                  )}`,
 
                   icon: CreditCard,
                 },
@@ -1262,13 +1262,13 @@ export default function DriverCheckout() {
 
               <div>
                 <p className="text-[13px] font-semibold text-amber-800">
-                  UPI wallet unavailable
+                 Switch to RuPay for this payment
                 </p>
 
                 <p className="mt-1 text-xs leading-5 text-amber-800">
-                  Merchant disabled Wallet-on-UPI
-                  above ₹2,000. Switch to Contactless
-                  RuPay Prepaid Card.
+                  This merchant accepts wallet QR payments
+                  up to ₹2,000. Use your RuPay card to pay
+                  from the same wallet balance.
                 </p>
               </div>
             </div>

@@ -37,6 +37,9 @@ import {
   SUBSCRIPTION,
 } from "./constants";
 
+import {
+  isDriverOperational,
+} from "./driverLifecycleEngine";
 // ============================================================
 // Rolling Fleet History
 // ============================================================
@@ -207,7 +210,11 @@ export function selectDashboardMetrics(
     ),
 
     totalWalletBalance:
-      getTotalWalletBalance(state.drivers),
+      getTotalWalletBalance(
+        state.drivers.filter(
+          isDriverOperational
+        )
+      ),
 
     greenCount,
     yellowCount,
@@ -228,7 +235,7 @@ export function selectDashboardMetrics(
 
     activeDriverCount:
       state.drivers.filter(
-        (driver) => driver.isActive
+        isDriverOperational
       ).length,
   };
 }
@@ -652,27 +659,31 @@ export function selectSubscriptionROI(
 export function selectWalletSummary(
   state: FieldPayState
 ) {
+  const operationalDrivers =
+    state.drivers.filter(
+      isDriverOperational
+    );
+
   const availableBalance =
-    getTotalWalletBalance(state.drivers);
+    getTotalWalletBalance(
+      operationalDrivers
+    );
 
   const totalWeeklyBudget = sumMoney(
-    state.drivers
-      .filter((driver) => driver.isActive)
-      .map(
-        (driver) => driver.policy.weeklyBudget
-      )
+    operationalDrivers.map(
+      (driver) => driver.policy.weeklyBudget
+    )
   );
 
-  const verifiedDrivers = state.drivers.filter(
-    (driver) =>
-      driver.wallet.kycStatus ===
-      "FULL_KYC_VERIFIED"
-  ).length;
+  const verifiedDrivers =
+    operationalDrivers.filter(
+      (driver) =>
+        driver.wallet.kycStatus ===
+        "FULL_KYC_VERIFIED"
+    ).length;
 
-  const activeWallets = state.drivers.filter(
-    (driver) =>
-      driver.isActive && driver.wallet.isActive
-  ).length;
+  const activeWallets =
+    operationalDrivers.length;
 
   return {
     availableBalance,

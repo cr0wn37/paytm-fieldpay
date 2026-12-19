@@ -535,6 +535,70 @@ function DeductionModal({
 }
 
 // ============================================================
+// Payment timeline helpers
+// ============================================================
+
+function formatTimelineTimestamp(
+  timestamp: string | null | undefined
+): string {
+  if (!timestamp) {
+    return "Unavailable";
+  }
+
+  const date = new Date(timestamp);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Unavailable";
+  }
+
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(date);
+}
+
+function formatProofDuration(
+  milliseconds: number
+): string {
+  if (
+    !Number.isFinite(milliseconds) ||
+    milliseconds < 0
+  ) {
+    return "Unavailable";
+  }
+
+  const totalMinutes = Math.floor(
+    milliseconds / 60000
+  );
+
+  if (totalMinutes < 1) {
+    return "Less than a minute";
+  }
+
+  const hours = Math.floor(
+    totalMinutes / 60
+  );
+
+  const minutes = totalMinutes % 60;
+
+  if (hours === 0) {
+    return `${minutes} min`;
+  }
+
+  if (minutes === 0) {
+    return `${hours} hr`;
+  }
+
+  return `${hours} hr ${minutes} min`;
+}
+
+// ============================================================
 // Transaction Investigation Drawer
 // ============================================================
 
@@ -575,6 +639,106 @@ function TransactionDrawer() {
 
   const isSeeded =
     transaction.source === "SEEDED";
+
+  // ==========================================================
+// Payment and verification timeline
+// ==========================================================
+
+const proofSubmittedAt =
+  transaction.evidence?.submittedAt ?? null;
+
+const paymentRecordedAt =
+  transaction.createdAt;
+
+const proofDeadline =
+  transaction.proofDeadline;
+
+const submittedMs = proofSubmittedAt
+  ? Date.parse(proofSubmittedAt)
+  : null;
+
+const recordedMs = Date.parse(
+  paymentRecordedAt
+);
+
+const deadlineMs = Date.parse(
+  proofDeadline
+);
+
+const proofDuration =
+  submittedMs !== null &&
+  Number.isFinite(submittedMs) &&
+  Number.isFinite(recordedMs) &&
+  submittedMs >= recordedMs
+    ? submittedMs - recordedMs
+    : null;
+
+const submittedWithinDeadline =
+  submittedMs !== null &&
+  Number.isFinite(submittedMs) &&
+  Number.isFinite(deadlineMs)
+    ? submittedMs <= deadlineMs
+    : null;
+
+const hasSimulatedPaymentTime =
+  !isSeeded &&
+  Math.abs(
+    Date.parse(
+      transaction.transactionTime
+    ) - recordedMs
+  ) > 60000;
+
+const timelineEvents = [
+  {
+    label:
+      transaction.operatingMode === "SHADOW"
+        ? "Expense recorded"
+        : "Payment completed",
+
+    timestamp:
+      transaction.transactionTime,
+
+    description:
+      transaction.operatingMode === "SHADOW"
+        ? "Existing expense recorded"
+        : transaction.paymentRail === "UPI_QR"
+          ? "Wallet-on-UPI QR"
+          : "RuPay Prepaid Card",
+
+    completed: true,
+  },
+
+  {
+    label: "Proof submitted",
+
+    timestamp: proofSubmittedAt,
+
+    description:
+      proofDuration !== null
+        ? `${formatProofDuration(
+            proofDuration
+          )} after recording`
+        : "Supporting expense evidence",
+
+    completed: Boolean(proofSubmittedAt),
+  },
+
+  {
+    label: "AI verification completed",
+
+    timestamp:
+      verification.verifiedAt,
+
+    description:
+      bucket === "GREEN"
+        ? "Auto-cleared"
+        : bucket === "YELLOW"
+          ? "Quick check requested"
+          : "Expense flagged for review",
+
+    completed: true,
+  },
+];
 
   function closeDrawer() {
     selectTransaction(null);
@@ -822,6 +986,128 @@ function TransactionDrawer() {
             }
           />
         </DrawerSection>
+
+        {/* Payment Timeline */}
+
+<DrawerSection
+  title="Payment timeline"
+  icon={<Clock3 size={16} />}
+  action={
+    submittedWithinDeadline !== null ? (
+      <Badge
+        size="sm"
+        variant={
+          submittedWithinDeadline
+            ? "success"
+            : "warning"
+        }
+      >
+        {submittedWithinDeadline
+          ? "Within 24 hours"
+          : "Submitted late"}
+      </Badge>
+    ) : undefined
+  }
+>
+  <div className="rounded-xl border border-line bg-white px-4 pt-4 pb-3">
+    {timelineEvents.map((event, index) => {
+      const isLast =
+        index === timelineEvents.length - 1;
+
+      const isVerification = index === 2;
+
+      const dotColor = !event.completed
+        ? "bg-slate-300"
+        : isVerification && bucket === "RED"
+          ? "bg-rose-500"
+          : isVerification &&
+              bucket === "YELLOW"
+            ? "bg-amber-500"
+            : "bg-emerald-500";
+
+      const ringColor = !event.completed
+        ? "bg-slate-100"
+        : isVerification && bucket === "RED"
+          ? "bg-rose-50"
+          : isVerification &&
+              bucket === "YELLOW"
+            ? "bg-amber-50"
+            : "bg-emerald-50";
+
+      return (
+        <div
+          key={event.label}
+          className="relative flex gap-3.5"
+        >
+          {!isLast && (
+            <div className="absolute top-5 bottom-0 left-[9px] w-px bg-slate-200" />
+          )}
+
+          <div
+            className={cn(
+              "relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+              ringColor
+            )}
+          >
+            <span
+              className={cn(
+                "h-2 w-2 rounded-full",
+                dotColor
+              )}
+            />
+          </div>
+
+          <div
+            className={cn(
+              "min-w-0 flex-1",
+              !isLast && "pb-5"
+            )}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+              <p className="text-[13px] font-semibold text-ink">
+                {event.label}
+              </p>
+
+              <p className="text-[11px] font-medium tabular-nums text-ink-secondary">
+                {formatTimelineTimestamp(
+                  event.timestamp
+                )}
+              </p>
+            </div>
+
+            <p className="mt-1 text-xs leading-5 text-ink-muted">
+              {event.description}
+            </p>
+          </div>
+        </div>
+      );
+    })}
+
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+      <span className="text-xs text-ink-muted">
+        Proof submission deadline
+      </span>
+
+      <span className="text-xs font-medium tabular-nums text-ink-secondary">
+        {formatTimelineTimestamp(
+          proofDeadline
+        )}
+      </span>
+    </div>
+
+    {hasSimulatedPaymentTime && (
+      <p className="mt-3 text-[11px] leading-5 text-ink-muted">
+        Payment time is simulated. The 24-hour
+        proof window begins when the expense
+        is recorded.
+      </p>
+    )}
+
+    <p className="mt-2 text-[10px] text-ink-subtle">
+      All timestamps are in IST (UTC+05:30).
+    </p>
+  </div>
+</DrawerSection>
 
         {/* Receipt Image */}
 
@@ -1092,13 +1378,6 @@ function TransactionDrawer() {
           <DrawerDetailRow
             label="Transaction city"
             value={dpdpAudit.txCityCheck}
-          />
-
-          <DrawerDetailRow
-            label="Verified at"
-            value={formatDateTime(
-              verification.verifiedAt
-            )}
           />
 
           <DrawerDetailRow
@@ -1462,7 +1741,7 @@ export default function AuditTab() {
               <thead>
                 <tr className="border-b border-line bg-slate-50/80">
                   {[
-                    "Date",
+                    "Payment date & time",
                     "Driver & van",
                     "Merchant",
                     "Rail",

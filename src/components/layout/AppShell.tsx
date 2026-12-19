@@ -4,7 +4,10 @@ import {
   useState,
   useEffect,
   useRef,
+  useLayoutEffect,
 } from "react";
+
+import { flushSync } from "react-dom";
 
 import {
   LayoutDashboard,
@@ -153,6 +156,7 @@ import {
 
 import {
   generateSampleReceipt,
+  getSampleReceiptOptions,
 } from "../../lib/sampleReceipts";
 
 import {
@@ -175,6 +179,23 @@ import {
 
 
 import GstTab from "../owner/gst/GstTab";
+
+import FieldPayCopilot from "../owner/copilot/FieldPayCopilot";
+
+import {
+  AddDriverButton,
+  DriverOnboardingActions,
+} from "../owner/DriverOnboarding";
+
+import {
+  getDriverLifecycleStatus,
+  isDriverOperational,
+  getTotalPendingRecallAmount,
+} from "../../lib/driverLifecycleEngine";
+
+import {
+  DriverOffboardingActions,
+} from "../owner/DriverOffboarding";
 
 // ============================================================
 // Navigation
@@ -326,56 +347,93 @@ function JudgeGuide() {
   const containerRef =
     useRef<HTMLDivElement>(null);
 
+  type GuideAction =
+    | "POLICY"
+    | "PAYMENT"
+    | "PROOF"
+    | "COPILOT"
+    | "GST";
+
   const steps = [
     {
-      title: "Set a spending rule",
+      title: "Set spending rules with AI",
 
       description:
-        "Choose a Hinglish example, compile it and apply the rule to a driver.",
+        "Choose a Hinglish example, compile the rule, review the editable limits and apply them.",
 
       icon: Mic,
 
       tab: "policies" as OwnerTab,
 
+      action: "POLICY" as GuideAction,
+
       driver: false,
     },
+
     {
-      title: "Test a wallet payment",
+      title: "Pay from a driver wallet",
 
       description:
-        "Enter ₹3,000 for diesel. Try UPI QR, then switch to the RuPay card.",
+        "Pay ₹3,000 for diesel using UPI QR, then switch to RuPay. Try ₹4,500 for tyres on a fresh wallet to test emergency approval.",
 
       icon: CreditCard,
 
       tab: "overview" as OwnerTab,
 
+      action: "PAYMENT" as GuideAction,
+
       driver: true,
     },
+
     {
-      title: "Verify an expense",
+      title: "Let AI verify the receipt",
 
       description:
-        "Submit a sample receipt and inspect the AI verification result.",
+        "Open Proofs, select a mismatched sample, give consent and submit. Inspect the flagged amount in AI Audit & Triage.",
 
       icon: ScanLine,
 
       tab: "audit" as OwnerTab,
 
+      action: "PROOF" as GuideAction,
+
       driver: true,
     },
+
     {
-      title: "Review fleet spending",
+      title: "Ask FieldPay AI",
 
       description:
-        "Inspect Van #3's fuel drift, then open GST & Tally to export the ledger.",
+        "Ask why Ramesh spends more on diesel. Follow up with “What if I reduce his budget by 20%?” or review Monday funding.",
+
+      icon: Wand2,
+
+      tab: "overview" as OwnerTab,
+
+      action: "COPILOT" as GuideAction,
+
+      driver: false,
+    },
+
+    {
+      title: "Review expenses & GST",
+
+      description:
+        "Compare driver spending, review potential GST credit and export the Tally / Zoho CSV.",
 
       icon: ChartNoAxesCombined,
 
-      tab: "overview" as OwnerTab,
+      tab: "gst" as OwnerTab,
+
+      action: "GST" as GuideAction,
 
       driver: false,
     },
   ];
+
+  // ==========================================================
+  // Close guide on outside click and Escape
+  // ==========================================================
 
   useEffect(() => {
     if (!ui.isJudgeGuideOpen) {
@@ -420,21 +478,74 @@ function JudgeGuide() {
         handleKey
       );
     };
-  }, [ui.isJudgeGuideOpen, setJudgeGuideOpen]);
+  }, [
+    ui.isJudgeGuideOpen,
+    setJudgeGuideOpen,
+  ]);
+
+  // ==========================================================
+  // Direct feature navigation
+  // ==========================================================
 
   function navigateToStep(
     tab: OwnerTab,
-    driver: boolean
+    driver: boolean,
+    action: GuideAction
   ) {
-    setOwnerTab(tab);
+    flushSync(() => {
+      setOwnerTab(tab);
 
-    if (window.innerWidth >= 1280) {
-      setViewMode("split");
-    } else {
-      setViewMode(driver ? "driver" : "owner");
+      if (window.innerWidth >= 1280) {
+        setViewMode("split");
+      } else {
+        setViewMode(
+          driver ? "driver" : "owner"
+        );
+      }
+
+      setJudgeGuideOpen(false);
+    });
+
+    if (action === "COPILOT") {
+      document
+        .getElementById(
+          "fieldpay-copilot-trigger"
+        )
+        ?.click();
+
+      return;
     }
 
-    setJudgeGuideOpen(false);
+    if (
+      action === "PAYMENT" ||
+      action === "PROOF"
+    ) {
+      const panelId =
+        action === "PAYMENT"
+          ? "driver-pay-panel"
+          : "driver-proofs-panel";
+
+      const tabButton =
+        document.querySelector<HTMLButtonElement>(
+          `[aria-controls="${panelId}"]`
+        );
+
+      tabButton?.click();
+
+      window.requestAnimationFrame(() => {
+        tabButton?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
+
+      return;
+    }
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
   }
 
   return (
@@ -442,11 +553,16 @@ function JudgeGuide() {
       ref={containerRef}
       className="relative"
     >
+      {/* Guide trigger */}
+
       <button
         type="button"
         aria-expanded={ui.isJudgeGuideOpen}
+        aria-controls="fieldpay-judge-guide"
         onClick={() =>
-          setJudgeGuideOpen(!ui.isJudgeGuideOpen)
+          setJudgeGuideOpen(
+            !ui.isJudgeGuideOpen
+          )
         }
         className={cn(
           "flex h-10 items-center gap-2",
@@ -464,7 +580,7 @@ function JudgeGuide() {
       >
         <CircleHelp size={16} />
 
-        <span className="hidden sm:inline">
+        <span className="hidden whitespace-nowrap sm:inline">
           60-Sec Judge Guide
         </span>
 
@@ -476,13 +592,18 @@ function JudgeGuide() {
           size={13}
           className={cn(
             "hidden transition-transform sm:block",
-            ui.isJudgeGuideOpen && "rotate-180"
+
+            ui.isJudgeGuideOpen &&
+              "rotate-180"
           )}
         />
       </button>
 
+      {/* Guide popover */}
+
       {ui.isJudgeGuideOpen && (
         <div
+          id="fieldpay-judge-guide"
           className={cn(
             "animate-fieldpay-up",
 
@@ -496,18 +617,33 @@ function JudgeGuide() {
 
             "sm:absolute sm:top-12 sm:right-0",
 
-            "sm:left-auto sm:w-[370px]"
+            "sm:left-auto sm:w-[410px]"
           )}
         >
-          <div className="flex items-start justify-between border-b border-line px-5 py-4">
+          {/* Header */}
+
+          <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
             <div>
-              <h3 className="text-[15px] font-semibold text-ink">
+              <h3 className="text-[16px] font-semibold tracking-[-0.02em] text-ink">
                 Explore FieldPay in 60 seconds
               </h3>
 
-              <p className="mt-1 text-xs text-ink-muted">
-                Four things to try in the live demo.
+              <p className="mt-1.5 text-xs leading-5 text-ink-muted">
+                Let drivers pay. Let AI verify.
+                Let owners stay in control.
               </p>
+
+              <div className="mt-3 flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+
+                  Live AI
+                </span>
+
+                <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600">
+                  Simulated payments
+                </span>
+              </div>
             </div>
 
             <button
@@ -516,11 +652,13 @@ function JudgeGuide() {
               onClick={() =>
                 setJudgeGuideOpen(false)
               }
-              className="rounded-lg p-1 text-ink-muted hover:bg-slate-100"
+              className="shrink-0 rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-slate-100"
             >
               <X size={17} />
             </button>
           </div>
+
+          {/* Interactive steps */}
 
           <div className="space-y-1 p-2">
             {steps.map((step, index) => {
@@ -528,17 +666,18 @@ function JudgeGuide() {
 
               return (
                 <button
-                  key={step.title}
+                  key={step.action}
                   type="button"
                   onClick={() =>
                     navigateToStep(
                       step.tab,
-                      step.driver
+                      step.driver,
+                      step.action
                     )
                   }
-                  className="flex w-full items-start gap-3 rounded-xl p-3 text-left transition-colors hover:bg-slate-50"
+                  className="group flex w-full items-start gap-3 rounded-xl p-3 text-left transition-colors hover:bg-slate-50"
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-paytm-light text-paytm-navy">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-paytm-light text-paytm-navy transition-colors group-hover:bg-sky-100">
                     <Icon
                       size={17}
                       strokeWidth={1.8}
@@ -556,19 +695,45 @@ function JudgeGuide() {
                   </div>
 
                   <ArrowUpRight
-                    size={14}
-                    className="mt-1 shrink-0 text-ink-subtle"
+                    size={15}
+                    className="mt-1 shrink-0 text-slate-400 transition-colors group-hover:text-paytm-navy"
                   />
                 </button>
               );
             })}
           </div>
 
-          <div className="border-t border-line bg-slate-50 px-5 py-3">
-            <p className="text-[11px] leading-5 text-ink-muted">
-              Wallet payments and bank transfers are
-              simulated. No real money is moved.
+          {/* Additional features */}
+
+          <div className="mx-4 mb-4 rounded-xl border border-sky-100 bg-sky-50/60 p-3.5">
+            <p className="text-xs font-semibold text-paytm-navy">
+              More to explore
             </p>
+
+            <p className="mt-1.5 text-xs leading-5 text-slate-600">
+              Driver onboarding, wallet balance
+              recall, offline proof submission,
+              emergency approvals and 30-day fuel
+              drift detection.
+            </p>
+          </div>
+
+          {/* Demo disclosure */}
+
+          <div className="border-t border-line bg-slate-50 px-5 py-3.5">
+            <div className="flex items-start gap-2">
+              <ShieldCheck
+                size={15}
+                className="mt-0.5 shrink-0 text-emerald-600"
+              />
+
+              <p className="text-[11px] leading-5 text-ink-muted">
+                Payments, bank transfers and KYC
+                are simulated. AI verification uses
+                live API calls. Use Reset Demo to
+                restore the original fleet.
+              </p>
+            </div>
           </div>
         </div>
       )}
@@ -591,11 +756,18 @@ function Header() {
   const [resetOpen, setResetOpen] =
     useState(false);
 
+  const [copilotSession, setCopilotSession] =
+    useState(0);
+
   const shadowMode =
     state.operatingMode === "SHADOW";
 
   async function handleReset() {
     await resetDemo();
+
+    setCopilotSession(
+      (previous) => previous + 1
+    );
 
     setResetOpen(false);
   }
@@ -612,6 +784,8 @@ function Header() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3">
+              <FieldPayCopilot key={copilotSession} />
+
               <JudgeGuide />
 
               <div className="mx-1 hidden h-6 w-px bg-line 2xl:block" />
@@ -668,9 +842,7 @@ function Header() {
                   strokeWidth={1.8}
                 />
 
-                <span className="hidden text-[13px] font-medium 2xl:inline">
-                  Reset Demo
-                </span>
+                
               </button>
             </div>
           </div>
@@ -823,7 +995,8 @@ function MerchantHeader() {
             <span className="flex items-center gap-1">
               <Truck size={13} />
 
-              {state.vehicles.length} delivery vans
+              {state.drivers.filter(isDriverOperational).length}
+              {" "}active delivery vans
             </span>
           </div>
         </div>
@@ -921,6 +1094,33 @@ function WorkspaceOverview() {
 
   const metrics = selectDashboardMetrics(state);
 
+  const activeDrivers = state.drivers.filter(
+  isDriverOperational
+);
+
+const availableWalletBalance =
+  activeDrivers.reduce(
+    (total, driver) =>
+      total + driver.wallet.balance,
+    0
+  );
+
+const pendingRecallAmount =
+  getTotalPendingRecallAmount(state);
+
+const frozenWalletBalance =
+  state.drivers
+    .filter(
+      (driver) =>
+        getDriverLifecycleStatus(driver) ===
+        "FROZEN"
+    )
+    .reduce(
+      (total, driver) =>
+        total + driver.wallet.balance,
+      0
+    );
+
   const cards = [
     {
       label: "Monthly fleet spend",
@@ -936,13 +1136,17 @@ function WorkspaceOverview() {
       color: "text-paytm-navy",
     },
     {
-      label: "Wallet pool balance",
+      label: "Available wallet pool",
 
       value: formatCurrency(
-        metrics.totalWalletBalance
+        availableWalletBalance
       ),
 
-      description: `${metrics.activeDriverCount} active driver wallets`,
+      description: `${activeDrivers.length} active driver ${
+        activeDrivers.length === 1
+          ? "wallet"
+          : "wallets"
+      }`,
 
       icon: Landmark,
 
@@ -1021,7 +1225,65 @@ function WorkspaceOverview() {
         })}
       </div>
 
-       <OverviewTab />
+       {(pendingRecallAmount > 0 ||
+          frozenWalletBalance > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-100 bg-amber-50/60 px-5 py-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <Clock3 size={18} />
+              </div>
+
+              <div>
+                <p className="text-[13px] font-semibold text-amber-900">
+                  Funds awaiting offboarding
+                </p>
+
+                <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-xs text-amber-800">
+                  {frozenWalletBalance > 0 && (
+                    <span>
+                      Frozen wallets{" "}
+                      <strong>
+                        {formatCurrency(
+                          frozenWalletBalance
+                        )}
+                      </strong>
+                    </span>
+                  )}
+
+                  {pendingRecallAmount > 0 && (
+                    <span>
+                      Pending recall{" "}
+                      <strong>
+                        {formatCurrency(
+                          pendingRecallAmount
+                        )}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-1 text-[11px] leading-5 text-amber-700">
+                  These funds are excluded from the
+                  available wallet pool.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setOwnerTab("policies")
+              }
+              className="flex items-center gap-1 text-xs font-semibold text-amber-800 hover:underline"
+            >
+              Manage drivers
+
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
+
+        <OverviewTab />
 
       <div className="fieldpay-card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line px-5 py-4 sm:px-6">
@@ -1049,7 +1311,34 @@ function WorkspaceOverview() {
         </div>
 
         <div className="divide-y divide-line">
-          {state.drivers.map((driver) => {
+          {activeDrivers.length === 0 && (
+            <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-50 text-paytm-navy">
+                <Truck size={23} />
+              </div>
+
+              <h3 className="mt-4 text-sm font-semibold text-ink">
+                No active driver wallets
+              </h3>
+
+              <p className="mt-1.5 max-w-xs text-xs leading-5 text-ink-muted">
+                Add a driver or complete a pending
+                verification to activate a wallet.
+              </p>
+
+              <Button
+                size="sm"
+                className="mt-4"
+                onClick={() =>
+                  setOwnerTab("policies")
+                }
+              >
+                Manage drivers
+              </Button>
+            </div>
+          )}
+
+          {activeDrivers.map((driver) => {
             const vehicle = state.vehicles.find(
               (item) =>
                 item.id === driver.vehicleId
@@ -1150,6 +1439,121 @@ function OwnerConsole() {
 }
 
 // ============================================================
+// Driver Mobile Lifecycle Guard
+// ============================================================
+
+function DriverMobileGuard({
+  offlineSync,
+}: {
+  offlineSync: ReturnType<typeof useOfflineSync>;
+}) {
+  const {
+    state,
+    ui,
+    selectDriver,
+    setOwnerTab,
+    setViewMode,
+  } = useFieldPay();
+
+  const activeDrivers = state.drivers.filter(
+    isDriverOperational
+  );
+
+  const selectedDriverAvailable =
+    activeDrivers.some(
+      (driver) =>
+        driver.id === ui.selectedDriverId
+    );
+
+  const fallbackDriverId =
+    activeDrivers[0]?.id;
+
+  useEffect(() => {
+    if (
+      !selectedDriverAvailable &&
+      fallbackDriverId
+    ) {
+      selectDriver(fallbackDriverId);
+    }
+  }, [
+    selectedDriverAvailable,
+    fallbackDriverId,
+    selectDriver,
+  ]);
+
+  if (activeDrivers.length === 0) {
+    return (
+      <aside className="mx-auto w-full max-w-[410px]">
+        <div className="mb-4 flex items-center gap-2 px-1">
+          <Smartphone
+            size={17}
+            className="text-ink-muted"
+          />
+
+          <h2 className="text-[13px] font-semibold text-ink-secondary">
+            Driver Mobile
+          </h2>
+        </div>
+
+        <div className="rounded-[32px] border border-slate-200 bg-white p-2 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+          <div className="flex min-h-[460px] flex-col items-center justify-center rounded-[25px] border border-slate-100 px-7 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-sky-50 text-paytm-navy">
+              <Wallet size={29} />
+            </div>
+
+            <h3 className="mt-5 text-base font-semibold text-ink">
+              No active wallets
+            </h3>
+
+            <p className="mt-2 max-w-[260px] text-[13px] leading-6 text-ink-muted">
+              Add a new driver or complete
+              verification to start making
+              wallet payments.
+            </p>
+
+            <Button
+              size="sm"
+              className="mt-5"
+              onClick={() => {
+                setViewMode("owner");
+
+                setOwnerTab("policies");
+              }}
+            >
+              Manage drivers
+            </Button>
+
+            <div className="mt-6 flex items-center gap-1.5 text-[11px] text-ink-muted">
+              <ShieldCheck
+                size={14}
+                className="text-emerald-600"
+              />
+
+              Historical records preserved
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  if (!selectedDriverAvailable) {
+    return (
+      <div className="flex min-h-[350px] items-center justify-center">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-200 border-t-paytm-cyan" />
+      </div>
+    );
+  }
+
+  return (
+    <DriverMobile
+      key={ui.selectedDriverId}
+      offlineSync={offlineSync}
+    />
+  );
+}
+
+// ============================================================
 // Driver Mobile Preview
 // ============================================================
 
@@ -1180,7 +1584,22 @@ function DriverMobile({
     "pay" | "proofs"
   >("pay");
 
-  const { totalCount } = useProofQueue();
+  const { all: driverProofs } = useProofQueue();
+
+  const actionableProofs = driverProofs.filter(
+    (transaction) =>
+      transaction.status === "PROOF_PENDING" ||
+      transaction.status === "PROOF_REQUESTED" ||
+      transaction.status === "VERIFICATION_FAILED" ||
+      transaction.status === "OVERDUE"
+  );
+
+  const totalCount = actionableProofs.length;
+
+  const overdueCount = actionableProofs.filter(
+    (transaction) =>
+      transaction.status === "OVERDUE"
+  ).length;
 
   
 
@@ -1276,7 +1695,9 @@ function DriverMobile({
                 }}
                 className="fieldpay-input appearance-none pr-10 font-medium"
               >
-                {state.drivers.map((item) => (
+                {state.drivers
+                .filter(isDriverOperational)
+                .map((item) => (
                   <option
                     key={item.id}
                     value={item.id}
@@ -1397,7 +1818,30 @@ function DriverMobile({
                 Proofs
 
                 {totalCount > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">
+                  <span
+                    aria-live="polite"
+                    aria-label={
+                      overdueCount > 0
+                        ? `${totalCount} proofs requiring attention, ${overdueCount} overdue`
+                        : `${totalCount} pending proofs`
+                    }
+                    title={
+                      overdueCount > 0
+                        ? `${overdueCount} overdue · ${totalCount} requiring attention`
+                        : `${totalCount} proofs requiring attention`
+                    }
+                    className={cn(
+                      "flex h-5 min-w-5 items-center justify-center",
+
+                      "rounded-full px-1.5 text-[11px] font-semibold",
+
+                      "transition-colors duration-200",
+
+                      overdueCount > 0
+                        ? "bg-rose-100 text-rose-700"
+                        : "bg-amber-100 text-amber-800"
+                    )}
+                  >
                     {totalCount}
                   </span>
                 )}
@@ -1537,7 +1981,9 @@ export default function AppShell() {
                   "xl:border-l xl:border-line xl:pl-7"
               )}
             >
-              <DriverMobile offlineSync={offlineSync} />
+              <DriverMobileGuard
+                offlineSync={offlineSync}
+              />
             </div>
           )}
         </div>
@@ -2488,12 +2934,12 @@ function VoicePolicyBar({
 
             consentGiven: audio ? consent : true,
 
-            drivers: state.drivers.map(
-              (driver) => ({
-                id: driver.id,
-                name: driver.name,
-              })
-            ),
+            drivers: state.drivers
+            .filter(isDriverOperational)
+            .map((driver) => ({
+              id: driver.id,
+              name: driver.name,
+            })),
           }),
         }
       );
@@ -2587,14 +3033,18 @@ function VoicePolicyBar({
           </p>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          leftIcon={<Plus size={16} />}
-          onClick={onManual}
-        >
-          Manual Rule
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={<Plus size={16} />}
+            onClick={onManual}
+          >
+            Manual Rule
+          </Button>
+
+          <AddDriverButton />
+        </div>
       </div>
 
       <div className="mt-5 rounded-xl border border-line bg-white p-3 transition-shadow focus-within:border-sky-400 focus-within:ring-3 focus-within:ring-sky-50">
@@ -2708,9 +3158,11 @@ function VoicePolicyBar({
 
 function ManualPolicyEditor({
   initialTarget,
+  initialWeeklyBudget = null,
   onClose,
 }: {
   initialTarget: PolicyTarget;
+  initialWeeklyBudget?: number | null;
   onClose: () => void;
 }) {
   const {
@@ -2725,9 +3177,28 @@ function ManualPolicyEditor({
   const [changes, setChanges] =
     useState<PolicyChanges>({});
 
-  const [amounts, setAmounts] = useState<
-    Record<string, string>
-  >({});
+const [amounts, setAmounts] = useState<
+  Record<string, string>
+>(() => {
+  const initialAmounts: Record<
+    string,
+    string
+  > = {};
+
+  if (
+    initialWeeklyBudget !== null &&
+    initialTarget !== "ALL"
+  ) {
+    initialAmounts.weeklyBudget =
+      String(initialWeeklyBudget);
+  }
+
+  return initialAmounts;
+});
+
+const isCopilotReview =
+  initialWeeklyBudget !== null &&
+  initialTarget !== "ALL";
 
   const driver = state.drivers.find(
     (item) => item.id === target
@@ -2736,9 +3207,39 @@ function ManualPolicyEditor({
   const policy = driver?.policy;
 
   function handleSave() {
-    const finalChanges: PolicyChanges = {
-      ...changes,
-    };
+  if (
+    isCopilotReview &&
+    (
+      !driver ||
+      !isDriverOperational(driver) ||
+      target !== initialTarget
+    )
+  ) {
+    showToast(
+      "ERROR",
+      "Unable to apply recommendation",
+      "The selected driver is no longer eligible for policy updates."
+    );
+
+    return;
+  }
+
+  if (
+    isCopilotReview &&
+    !amounts.weeklyBudget?.trim()
+  ) {
+    showToast(
+      "ERROR",
+      "Weekly budget required",
+      "Enter a weekly budget before saving."
+    );
+
+    return;
+  }
+
+  const finalChanges: PolicyChanges = {
+    ...changes,
+  };
 
     for (const field of POLICY_MONEY_FIELDS) {
       const raw = amounts[field.key];
@@ -2811,8 +3312,16 @@ function ManualPolicyEditor({
     <Modal
       open
       onClose={onClose}
-      title="Edit spending rules"
-      description="Changes apply immediately after saving."
+      title={
+        isCopilotReview
+          ? "Review AI recommendation"
+          : "Edit spending rules"
+      }
+      description={
+        isCopilotReview
+          ? "Review the proposed budget and confirm your changes."
+          : "Changes apply immediately after saving."
+      }
       icon={<SlidersHorizontal size={20} />}
       size="lg"
       footer={
@@ -2834,9 +3343,46 @@ function ManualPolicyEditor({
       }
     >
       <div className="space-y-5">
-        <div>
-          <label
-            htmlFor="policy-target"
+  {isCopilotReview && driver && (
+    <div className="rounded-xl border border-sky-100 bg-[#F0F8FF] p-4">
+      <div className="flex items-start gap-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-sky-100 bg-white text-[#002970]">
+          <Wand2 size={17} />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[13px] font-semibold text-[#002970]">
+              FieldPay AI recommendation
+            </p>
+
+            <span className="rounded-md border border-sky-100 bg-white px-2 py-0.5 text-[10px] font-medium text-sky-700">
+              Pending approval
+            </span>
+          </div>
+
+          <p className="mt-1.5 text-xs leading-5 text-slate-600">
+            The proposed weekly budget for{" "}
+            <span className="font-semibold text-slate-800">
+              {driver.name}
+            </span>{" "}
+            has been filled in below. You can
+            adjust it before saving.
+          </p>
+
+          <p className="mt-2 text-[11px] leading-5 text-slate-500">
+            Existing wallet funds remain
+            unchanged. The updated target will
+            be used for future funding.
+          </p>
+        </div>
+      </div>
+    </div>
+  )}
+
+  <div>
+    <label
+      htmlFor="policy-target"
             className="fieldpay-label"
           >
             Apply to
@@ -2845,6 +3391,7 @@ function ManualPolicyEditor({
           <select
             id="policy-target"
             value={target}
+            disabled={isCopilotReview}
             onChange={(event) => {
               setTarget(event.target.value);
 
@@ -2858,7 +3405,9 @@ function ManualPolicyEditor({
               All Drivers
             </option>
 
-            {state.drivers.map((item) => (
+            {state.drivers
+            .filter(isDriverOperational)
+            .map((item) => (
               <option
                 value={item.id}
                 key={item.id}
@@ -3084,10 +3633,174 @@ function ManualPolicyEditor({
 // ============================================================
 
 function PoliciesTab() {
-  const { state } = useFieldPay();
+  const {
+    state,
+    showToast,
+  } = useFieldPay();
 
   const [editingTarget, setEditingTarget] =
     useState<PolicyTarget | null>(null);
+
+  const [copilotBudget, setCopilotBudget] =
+    useState<number | null>(null);
+
+  function closePolicyEditor() {
+    setEditingTarget(null);
+    setCopilotBudget(null);
+  }
+
+  // ==========================================================
+  // Copilot → Driver spending policy review
+  // ==========================================================
+
+  useLayoutEffect(() => {
+    function handleCopilotReview(
+      event: Event
+    ) {
+      if (!(event instanceof CustomEvent)) {
+        return;
+      }
+
+      const detail = event.detail;
+
+      if (
+        detail?.action !== "REVIEW_POLICY"
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+
+      const driver = state.drivers.find(
+        (item) =>
+          item.id === detail.driverId
+      );
+
+      if (!driver) {
+        showToast(
+          "ERROR",
+          "Driver unavailable",
+          "The selected driver could not be found."
+        );
+
+        return;
+      }
+
+      if (!isDriverOperational(driver)) {
+        showToast(
+          "ERROR",
+          "Wallet unavailable",
+          "Only active driver wallets can receive spending policy changes."
+        );
+
+        return;
+      }
+
+      const proposedBudget =
+        detail.proposedBudget;
+
+      if (
+        typeof proposedBudget !== "number" ||
+        !Number.isFinite(proposedBudget) ||
+        proposedBudget <= 0 ||
+        Math.round(proposedBudget * 100) >
+          driver.wallet.maximumBalance
+      ) {
+        showToast(
+          "ERROR",
+          "Invalid budget recommendation",
+          "Please review the proposed weekly budget."
+        );
+
+        return;
+      }
+
+      setCopilotBudget(proposedBudget);
+
+      setEditingTarget(driver.id);
+    }
+
+    window.addEventListener(
+      "fieldpay:copilot-review",
+      handleCopilotReview
+    );
+
+    return () => {
+      window.removeEventListener(
+        "fieldpay:copilot-review",
+        handleCopilotReview
+      );
+    };
+  }, [state.drivers, showToast]);
+
+  const activeDrivers = state.drivers.filter(
+  isDriverOperational
+);
+
+const pendingDrivers = state.drivers.filter(
+  (driver) =>
+    getDriverLifecycleStatus(driver) ===
+    "VERIFICATION_PENDING"
+);
+
+const offboardedDrivers =
+  state.drivers.filter(
+    (driver) =>
+      getDriverLifecycleStatus(driver) ===
+      "OFFBOARDED"
+  );
+
+const exitingDrivers =
+  state.drivers.filter((driver) => {
+    const status =
+      getDriverLifecycleStatus(driver);
+
+    return (
+      status === "FROZEN" ||
+      status === "RECALL_PENDING"
+    );
+  });
+
+const displayedDrivers = [
+  ...state.drivers,
+].sort((first, second) => {
+  function getPriority(
+    driver: typeof first
+  ): number {
+    const status =
+      getDriverLifecycleStatus(driver);
+
+    if (status === "VERIFICATION_PENDING") {
+      return 0;
+    }
+
+    if (
+      status === "ACTIVE" &&
+      driver.wallet.lastFundedAt === null
+    ) {
+      return 1;
+    }
+
+    if (status === "FROZEN") {
+      return 2;
+    }
+
+    if (status === "RECALL_PENDING") {
+      return 3;
+    }
+
+    if (status === "ACTIVE") {
+      return 4;
+    }
+
+    return 5;
+  }
+
+  return (
+    getPriority(first) -
+    getPriority(second)
+  );
+});
 
   return (
     <div className="space-y-6">
@@ -3108,13 +3821,33 @@ function PoliciesTab() {
           </p>
         </div>
 
-        <Badge variant="neutral">
-          {state.drivers.length} drivers
-        </Badge>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Badge variant="success">
+            {activeDrivers.length} active
+          </Badge>
+
+          {pendingDrivers.length > 0 && (
+            <Badge variant="warning">
+              {pendingDrivers.length} pending
+            </Badge>
+          )}
+
+          {exitingDrivers.length > 0 && (
+            <Badge variant="brand">
+              {exitingDrivers.length} exiting
+            </Badge>
+          )}
+
+          {offboardedDrivers.length > 0 && (
+            <Badge variant="neutral">
+              {offboardedDrivers.length} offboarded
+            </Badge>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        {state.drivers.map((driver) => {
+        {displayedDrivers.map((driver) => {
           const vehicle = state.vehicles.find(
             (item) =>
               item.id === driver.vehicleId
@@ -3138,6 +3871,12 @@ function PoliciesTab() {
             );
 
           const policy = driver.policy;
+
+          const lifecycleStatus =
+            getDriverLifecycleStatus(driver);
+
+          const operational =
+            isDriverOperational(driver);
 
           return (
             <article
@@ -3163,22 +3902,51 @@ function PoliciesTab() {
                   </div>
                 </div>
 
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Edit ${driver.name}'s policy`}
-                  onClick={() =>
-                    setEditingTarget(driver.id)
-                  }
-                >
-                  <Pencil size={16} />
-                </Button>
+                {operational && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Edit ${driver.name}'s policy`}
+                    onClick={() =>
+                      setEditingTarget(driver.id)
+                    }
+                  >
+                    <Pencil size={16} />
+                  </Button>
+                )}
               </div>
 
               <div className="mt-3 flex flex-wrap gap-2">
-                <KycBadge
-                  status={driver.wallet.kycStatus}
-                />
+                {lifecycleStatus === "ACTIVE" && (
+                  <KycBadge
+                    status={driver.wallet.kycStatus}
+                  />
+                )}
+
+                {lifecycleStatus ===
+                  "VERIFICATION_PENDING" && (
+                  <Badge variant="warning" size="sm">
+                    Verification pending
+                  </Badge>
+                )}
+
+                {lifecycleStatus === "FROZEN" && (
+                  <Badge variant="warning" size="sm">
+                    Wallet frozen
+                  </Badge>
+                )}
+
+                {lifecycleStatus === "RECALL_PENDING" && (
+                  <Badge variant="brand" size="sm">
+                    Recall pending
+                  </Badge>
+                )}
+
+                {lifecycleStatus === "OFFBOARDED" && (
+                  <Badge variant="neutral" size="sm">
+                    Offboarded
+                  </Badge>
+                )}
 
                 {pendingDeduction > 0 && (
                   <Badge
@@ -3295,6 +4063,13 @@ function PoliciesTab() {
                   )
                   .join(", ") || "No expenses"}
               </p>
+              <DriverOnboardingActions
+                driver={driver}
+              />
+
+              <DriverOffboardingActions
+                driver={driver}
+              />
             </article>
           );
         })}
@@ -3302,8 +4077,10 @@ function PoliciesTab() {
 
       {editingTarget !== null && (
         <ManualPolicyEditor
+          key={editingTarget}
           initialTarget={editingTarget}
-          onClose={() => setEditingTarget(null)}
+          initialWeeklyBudget={copilotBudget}
+          onClose={closePolicyEditor}
         />
       )}
     </div>
@@ -3317,16 +4094,8 @@ function PoliciesTab() {
 type OfflineSyncController =
   ReturnType<typeof useOfflineSync>;
 
-const RECEIPT_SAMPLES = [
-  {
-    id: "CLEAN_GST",
-
-    title: "Clean GST tyre invoice",
-
-    description: "Printed invoice with 18% GST",
-
-    expected: "Expected Green",
-
+const RECEIPT_SAMPLE_STYLES = {
+  CLEAN_GST: {
     color:
       "border-emerald-100 bg-emerald-50/60 hover:border-emerald-300",
 
@@ -3334,15 +4103,8 @@ const RECEIPT_SAMPLES = [
 
     icon: FileText,
   },
-  {
-    id: "BLURRY_MARATHI",
 
-    title: "Blurry Marathi puncture slip",
-
-    description: "Low-contrast roadside repair bill",
-
-    expected: "Expected Yellow",
-
+  BLURRY_MARATHI: {
     color:
       "border-amber-100 bg-amber-50/60 hover:border-amber-300",
 
@@ -3350,15 +4112,8 @@ const RECEIPT_SAMPLES = [
 
     icon: ImagePlus,
   },
-  {
-    id: "AMOUNT_MISMATCH",
 
-    title: "Mismatched diesel receipt",
-
-    description: "Receipt differs by ₹600",
-
-    expected: "Expected Red",
-
+  AMOUNT_MISMATCH: {
     color:
       "border-rose-100 bg-rose-50/60 hover:border-rose-300",
 
@@ -3366,7 +4121,7 @@ const RECEIPT_SAMPLES = [
 
     icon: AlertTriangle,
   },
-] as const;
+} as const;
 
 // ============================================================
 // Proof Submission Sheet
@@ -3666,14 +4421,24 @@ function ProofSheet({
           </div>
 
           <p className="mt-1 text-xs leading-5 text-ink-muted">
-            No receipt handy? Generate a sample and
-            submit it through the same AI verification
-            process.
+            Generate a sample for this{" "}
+            <span className="font-medium text-ink-secondary">
+              {CATEGORY_LABELS[
+                transaction.category
+              ].toLowerCase()}
+            </span>{" "}
+            payment and test live AI verification.
           </p>
 
           <div className="mt-3 space-y-2">
-            {RECEIPT_SAMPLES.map((sample) => {
-              const Icon = sample.icon;
+            {getSampleReceiptOptions(transaction).map(
+              (option) => {
+                const sample = {
+                  ...option,
+                  ...RECEIPT_SAMPLE_STYLES[option.id],
+                };
+
+                const Icon = sample.icon;
 
               return (
                 <button
@@ -3908,7 +4673,7 @@ function ProofSheet({
           </label>
 
           <p className="mt-3 text-[11px] leading-5 text-ink-muted">
-            Evidence is sent to OpenAI for verification.
+            Evidence is processed by FieldPay AI strictly for expense verification.
             Offline evidence stays on this device until
             submission. No background GPS tracking.
           </p>

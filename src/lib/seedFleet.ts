@@ -6,6 +6,7 @@ import type {
   SpendingPolicy,
   SupportedLanguage,
   ISODateTime,
+  DriverLifecycle,
 } from "./types";
 
 import {
@@ -356,6 +357,95 @@ function createDriverPolicy(
 }
 
 // ============================================================
+// Seed Driver Lifecycle
+// ============================================================
+
+function createSeedDriverLifecycle(
+  config: SeedDriverConfig,
+  reference: ISODateTime
+): DriverLifecycle {
+  const joinedAt = addDays(
+    reference,
+    -config.joinedDaysAgo
+  );
+
+  return {
+    status: "ACTIVE",
+    verificationCompletedAt: joinedAt,
+    consent: {
+      dpdpConsent: true,
+      dpdpConsentAt: joinedAt,
+      corporateRecallConsent: true,
+      corporateRecallConsentAt: joinedAt,
+      consentVersion: "FIELDPAY-DEMO-V1",
+      consentLanguage:
+        config.preferredLanguage,
+      consentSource: "DEMO_SEED",
+    },
+
+    frozenAt: null,
+    offboardedAt: null,
+    offboardingReason: null,
+    pendingAuthorizationAmount: 0,
+    corporateFundingSource: {
+      bankName: "HDFC",
+      maskedAccountNumber: "••4812",
+    },
+
+    recallHistory: [],
+    events: [
+      {
+        id: `LIFE-${config.id}-001`,
+        driverId: config.id,
+        action: "DRIVER_CREATED",
+        timestamp: joinedAt,
+        description:
+          "Driver added to the demo merchant fleet.",
+        amount: null,
+        referenceId: null,
+        performedBy: "OWNER",
+      },
+
+      {
+        id: `LIFE-${config.id}-002`,
+        driverId: config.id,
+        action: "VCIP_VERIFIED",
+        timestamp: joinedAt,
+        description:
+          "Simulated partner-bank V-CIP verification completed.",
+        amount: null,
+        referenceId: null,
+        performedBy: "SYSTEM",
+      },
+
+      {
+        id: `LIFE-${config.id}-003`,
+        driverId: config.id,
+        action: "CONSENT_RECORDED",
+        timestamp: joinedAt,
+        description:
+          "Demo privacy and corporate wallet recall consent recorded.",
+        amount: null,
+        referenceId: null,
+        performedBy: "DRIVER",
+      },
+
+      {
+        id: `LIFE-${config.id}-004`,
+        driverId: config.id,
+        action: "WALLET_ACTIVATED",
+        timestamp: joinedAt,
+        description:
+          "Merchant-funded driver wallet activated.",
+        amount: null,
+        referenceId: null,
+        performedBy: "SYSTEM",
+      },
+    ],
+  };
+}
+
+// ============================================================
 // Driver Factory
 // ============================================================
 
@@ -383,6 +473,11 @@ export function createSeedDrivers(
     ),
 
     policy: createDriverPolicy(
+      config,
+      reference
+    ),
+
+    lifecycle: createSeedDriverLifecycle(
       config,
       reference
     ),

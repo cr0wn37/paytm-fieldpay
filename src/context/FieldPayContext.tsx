@@ -75,6 +75,24 @@ import {
   applyPolicyChanges,
 } from "../lib/policyEngine";
 
+import type {
+  AddDriverInput,
+  DriverVerificationInput,
+  OffboardDriverInput,
+} from "../lib/types";
+
+import {
+  registerDriver,
+  verifyDriverOnboarding,
+  fundNewDriverWallet,
+  freezeDriverWallet,
+  initiateDriverOffboarding,
+  settleDriverRecall,
+  createPhoneFingerprint,
+  getDriverLifecycleStatus,
+  type DriverLifecycleResult,
+} from "../lib/driverLifecycleEngine";
+
 // ============================================================
 // Context Interface
 // ============================================================
@@ -164,6 +182,31 @@ export interface FieldPayContextValue {
   ) => void;
 
   dismissToast: (id: string) => void;
+
+  addDriver: (
+  input: AddDriverInput
+) => Promise<DriverLifecycleResult>;
+
+verifyDriver: (
+  input: DriverVerificationInput
+) => DriverLifecycleResult;
+
+fundNewDriver: (
+  driverId: string,
+  fundingAmount?: Money
+) => DriverLifecycleResult;
+
+freezeDriver: (
+  driverId: string
+) => DriverLifecycleResult;
+
+offboardDriver: (
+  input: OffboardDriverInput
+) => DriverLifecycleResult;
+
+settleRecall: (
+  driverId: string
+) => DriverLifecycleResult;
 
   resetDemo: () => Promise<void>;
 }
@@ -815,13 +858,17 @@ export function FieldPayProvider({
 
       try {
         const affectedDrivers =
-          target === "ALL"
-            ? current.drivers.filter(
-                (driver) => driver.isActive
+          current.drivers.filter(
+            (driver) =>
+              driver.isActive &&
+              driver.wallet.isActive &&
+              getDriverLifecycleStatus(driver) ===
+                "ACTIVE" &&
+              (
+                target === "ALL" ||
+                driver.id === target
               )
-            : current.drivers.filter(
-                (driver) => driver.id === target
-              );
+          );
 
         if (affectedDrivers.length === 0) {
           throw new Error("Driver not found.");
@@ -1118,6 +1165,285 @@ export function FieldPayProvider({
     }
   }, [showToast]);
 
+  // ============================================================
+// Driver Lifecycle Operations
+// ============================================================
+
+const runDriverOperation = useCallback(
+  (
+    operation: (
+      current: FieldPayState
+    ) => DriverLifecycleResult,
+
+    successTitle: string
+  ): DriverLifecycleResult => {
+    const current = stateRef.current;
+
+    if (!current || resettingRef.current) {
+      return {
+        success: false,
+
+        message:
+          "Application is temporarily unavailable.",
+      };
+    }
+
+    try {
+      const result = operation(current);
+
+      if (!result.success) {
+        showToast(
+          "ERROR",
+          "Unable to complete request",
+          result.message
+        );
+
+        return result;
+      }
+
+      const committed = commitState({
+        type: "REPLACE_STATE",
+
+        payload: result.state,
+      });
+
+      if (!committed) {
+        return {
+          success: false,
+
+          message:
+            "Unable to update driver records.",
+        };
+      }
+
+      showToast(
+        "SUCCESS",
+        successTitle,
+        result.message
+      );
+
+      return result;
+    } catch (error) {
+      const message = getErrorMessage(error);
+
+      showToast(
+        "ERROR",
+        "Driver operation failed",
+        message
+      );
+
+      return {
+        success: false,
+        message,
+      };
+    }
+  },
+  [commitState, showToast]
+);
+
+// ============================================================
+// Add Driver
+// ============================================================
+
+const addDriver = useCallback(
+  async (
+    input: AddDriverInput
+  ): Promise<DriverLifecycleResult> => {
+    try {
+      const initialState = stateRef.current;
+
+      if (
+        !initialState ||
+        resettingRef.current
+      ) {
+        return {
+          success: false,
+
+          message:
+            "Application is temporarily unavailable.",
+        };
+      }
+
+      const phoneFingerprint =
+        await createPhoneFingerprint(
+          input.phoneNumber
+        );
+
+      return runDriverOperation(
+        (current) => {
+          if (
+            current.initializedAt !==
+            initialState.initializedAt
+          ) {
+            return {
+              success: false,
+
+              message:
+                "The demo was reset. Please add the driver again.",
+            };
+          }
+
+          return registerDriver(
+            current,
+            input,
+            phoneFingerprint
+          );
+        },
+
+        "Driver added"
+      );
+    } catch (error) {
+      const message = getErrorMessage(error);
+
+      showToast(
+        "ERROR",
+        "Unable to add driver",
+        message
+      );
+
+      return {
+        success: false,
+        message,
+      };
+    }
+  },
+  [runDriverOperation, showToast]
+);
+
+// ============================================================
+// Simulated V-CIP Verification
+// ============================================================
+
+const verifyDriver = useCallback(
+  (
+    input: DriverVerificationInput
+  ): DriverLifecycleResult => {
+    return runDriverOperation(
+      (current) =>
+        verifyDriverOnboarding(
+          current,
+          input
+        ),
+
+      "Driver verification completed"
+    );
+  },
+  [runDriverOperation]
+);
+
+// ============================================================
+// Initial Wallet Funding
+// ============================================================
+
+const fundNewDriver = useCallback(
+  (
+    driverId: string,
+    fundingAmount?: Money
+  ): DriverLifecycleResult => {
+    return runDriverOperation(
+      (current) =>
+        fundNewDriverWallet(
+          current,
+          driverId,
+          fundingAmount
+        ),
+
+      "Initial wallet funding completed"
+    );
+  },
+  [runDriverOperation]
+);
+
+// ============================================================
+// Freeze Driver Wallet
+// ============================================================
+
+const freezeDriver = useCallback(
+  (
+    driverId: string
+  ): DriverLifecycleResult => {
+    const result = runDriverOperation(
+      (current) =>
+        freezeDriverWallet(
+          current,
+          driverId
+        ),
+
+      "Wallet frozen"
+    );
+
+    if (result.success) {
+      const replacement =
+        result.state.drivers.find(
+          (driver) =>
+            driver.id !== driverId &&
+            driver.isActive &&
+            driver.wallet.isActive &&
+            getDriverLifecycleStatus(driver) ===
+              "ACTIVE"
+        );
+
+      if (replacement) {
+        setUI((current) =>
+          current.selectedDriverId === driverId
+            ? {
+                ...current,
+
+                selectedDriverId:
+                  replacement.id,
+              }
+            : current
+        );
+      }
+    }
+
+    return result;
+  },
+  [runDriverOperation]
+);
+
+// ============================================================
+// Driver Offboarding & Recall Initiation
+// ============================================================
+
+const offboardDriver = useCallback(
+  (
+    input: OffboardDriverInput
+  ): DriverLifecycleResult => {
+    return runDriverOperation(
+      (current) =>
+        initiateDriverOffboarding(
+          current,
+          input
+        ),
+
+      "Driver exit processed"
+    );
+  },
+  [runDriverOperation]
+);
+
+// ============================================================
+// Simulated Recall Settlement
+// ============================================================
+
+const settleRecall = useCallback(
+  (
+    driverId: string
+  ): DriverLifecycleResult => {
+    return runDriverOperation(
+      (current) =>
+        settleDriverRecall(
+          current,
+          driverId
+        ),
+
+      "Balance recall settled"
+    );
+  },
+  [runDriverOperation]
+);
+
   // ==========================================================
   // Context Value
   // ==========================================================
@@ -1163,6 +1489,13 @@ export function FieldPayProvider({
         showToast,
         dismissToast,
 
+        addDriver,
+        verifyDriver,
+        fundNewDriver,
+        freezeDriver,
+        offboardDriver,
+        settleRecall,
+
         resetDemo,
       };
     }, [
@@ -1189,8 +1522,14 @@ export function FieldPayProvider({
       resolveTransaction,
       showToast,
       dismissToast,
+      addDriver,
+      verifyDriver,
+      fundNewDriver,
+      freezeDriver,
+      offboardDriver,
+      settleRecall,
       resetDemo,
-    ]);
+      ]);
 
   // ==========================================================
   // Hydration Loading Screen

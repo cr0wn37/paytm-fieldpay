@@ -252,6 +252,205 @@ export interface PolicyChangeRecord {
 }
 
 // ============================================================
+// 6A. Driver Lifecycle & Corporate Wallet Programme
+// ============================================================
+
+export type DriverLifecycleStatus =
+  | "VERIFICATION_PENDING"
+  | "ACTIVE"
+  | "FROZEN"
+  | "RECALL_PENDING"
+  | "OFFBOARDED";
+
+export type RecallStatus =
+  | "PENDING"
+  | "SETTLED"
+  | "FAILED";
+
+export type DriverLifecycleAction =
+  | "DRIVER_CREATED"
+  | "VCIP_VERIFIED"
+  | "CONSENT_RECORDED"
+  | "WALLET_ACTIVATED"
+  | "WALLET_FROZEN"
+  | "INITIAL_FUNDING"
+  | "RECALL_INITIATED"
+  | "RECALL_SETTLED"
+  | "RECALL_FAILED"
+  | "DRIVER_OFFBOARDED";
+
+export interface DriverProgrammeConsent {
+  dpdpConsent: boolean;
+
+  dpdpConsentAt: ISODateTime | null;
+
+  corporateRecallConsent: boolean;
+
+  corporateRecallConsentAt: ISODateTime | null;
+
+  consentVersion: string | null;
+
+  consentLanguage: SupportedLanguage;
+
+  consentSource:
+    | "DEMO_SEED"
+    | "SIMULATED_DRIVER"
+    | null;
+}
+
+export interface WalletRecallRecord {
+  id: string;
+
+  driverId: DriverId;
+
+  walletId: string;
+
+  amount: Money;
+
+  walletBalanceBefore: Money;
+
+  destinationBankName: string;
+
+  destinationMaskedAccount: string;
+
+  status: RecallStatus;
+
+  initiatedAt: ISODateTime;
+
+  expectedSettlementAt: ISODateTime;
+
+  settledAt: ISODateTime | null;
+
+  failureReason: string | null;
+
+  referenceNumber: string;
+
+  pendingFlagsAtInitiation: number;
+
+  isSimulated: boolean;
+}
+
+export interface DriverLifecycleEvent {
+  id: string;
+
+  driverId: DriverId;
+
+  action: DriverLifecycleAction;
+
+  timestamp: ISODateTime;
+
+  description: string;
+
+  amount: Money | null;
+
+  referenceId: string | null;
+
+  performedBy:
+    | "OWNER"
+    | "DRIVER"
+    | "SYSTEM";
+}
+
+export interface DriverLifecycle {
+  status: DriverLifecycleStatus;
+
+  verificationCompletedAt: ISODateTime | null;
+
+  consent: DriverProgrammeConsent;
+
+  frozenAt: ISODateTime | null;
+
+  offboardedAt: ISODateTime | null;
+
+  offboardingReason: string | null;
+
+  pendingAuthorizationAmount: Money;
+
+  corporateFundingSource: {
+    bankName: string;
+    maskedAccountNumber: string;
+  } | null;
+
+  recallHistory: WalletRecallRecord[];
+
+  events: DriverLifecycleEvent[];
+}
+
+// ============================================================
+// 6B. Driver Onboarding
+// ============================================================
+
+export interface AddDriverInput {
+  name: string;
+
+  phoneNumber: string;
+
+  vehicleNumber: string;
+
+  vehicleClass: VehicleClass;
+
+  weeklyBudget: Money;
+
+  dailySpendCap: Money;
+
+  preferredLanguage: SupportedLanguage;
+}
+
+export interface DriverVerificationInput {
+  driverId: DriverId;
+
+  dpdpConsent: boolean;
+
+  corporateRecallConsent: boolean;
+}
+
+// ============================================================
+// 6C. Driver Offboarding
+// ============================================================
+
+export interface DriverOffboardingPreview {
+  driverId: DriverId;
+
+  driverName: string;
+
+  vehicleNumber: string;
+
+  walletBalance: Money;
+
+  pendingAuthorizationAmount: Money;
+
+  recallableAmount: Money;
+
+  unresolvedRedFlags: number;
+
+  unresolvedYellowFlags: number;
+
+  pendingProofs: number;
+
+  pendingEmergencyRequests: number;
+
+  pendingDeductions: Money;
+
+  hasRecallConsent: boolean;
+
+  canRecall: boolean;
+
+  blockingReasons: string[];
+
+  destinationBankName: string;
+
+  destinationMaskedAccount: string;
+}
+
+export interface OffboardDriverInput {
+  driverId: DriverId;
+
+  reason: string;
+
+  acknowledgePendingFlags: boolean;
+}
+
+// ============================================================
 // 7. Drivers
 // ============================================================
 
@@ -260,12 +459,14 @@ export interface Driver {
   name: string;
   initials: string;
   maskedPhoneNumber: string;
+  phoneFingerprint?: string;
   preferredLanguage: SupportedLanguage;
   vehicleId: VehicleId;
   wallet: DriverWallet;
   policy: SpendingPolicy;
   isActive: boolean;
   joinedAt: ISODateTime;
+  lifecycle?: DriverLifecycle;
 }
 
 // ============================================================

@@ -68,7 +68,10 @@ import { Modal } from "../../ui/Modal";
 type ExportMode = "ALL" | "CLEARED";
 
 const CSV_HEADERS = [
-  "Date",
+  "Transaction_Date",
+  "Payment_Time_IST",
+  "Proof_Submitted_At_IST",
+  "AI_Verified_At_IST",
   "Transaction_ID",
   "Driver_Name",
   "Vehicle_No",
@@ -82,7 +85,8 @@ const CSV_HEADERS = [
   "Triage_Bucket",
   "Owner_Resolution",
   "DPDP_Audio_Purged",
-];
+] as const;
+
 
 // ============================================================
 // CSV Cell Escaping & Formula Protection
@@ -105,6 +109,75 @@ function escapeCsvCell(
   }
 
   return `"${text.replace(/"/g, '""')}"`;
+}
+
+// ============================================================
+// Accounting timestamp formatting — Indian Standard Time
+// ============================================================
+
+const ledgerDateFormatter =
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+
+const ledgerTimeFormatter =
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+function formatLedgerDate(
+  timestamp: string | null | undefined
+): string {
+  if (!timestamp) {
+    return "";
+  }
+
+  const date = new Date(timestamp);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return ledgerDateFormatter
+    .format(date)
+    .replaceAll("/", "-");
+}
+
+function formatLedgerTime(
+  timestamp: string | null | undefined
+): string {
+  if (!timestamp) {
+    return "";
+  }
+
+  const date = new Date(timestamp);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return ledgerTimeFormatter.format(date);
+}
+
+function formatLedgerDateTime(
+  timestamp: string | null | undefined
+): string {
+  const date = formatLedgerDate(timestamp);
+
+  const time = formatLedgerTime(timestamp);
+
+  if (!date || !time) {
+    return "";
+  }
+
+  return `${date} ${time}`;
 }
 
 // ============================================================
@@ -156,7 +229,21 @@ function generateLedgerCSV(
           : "NO";
 
     return [
-      getISTDate(transaction.transactionTime),
+      formatLedgerDate(
+        transaction.transactionTime
+      ),
+
+      formatLedgerTime(
+        transaction.transactionTime
+      ),
+
+      formatLedgerDateTime(
+        transaction.evidence?.submittedAt
+      ),
+
+      formatLedgerDateTime(
+        verification?.verifiedAt
+      ),
 
       transaction.id,
 
@@ -458,6 +545,16 @@ function ExportModal({
             </span>
           </div>
 
+          <div className="flex justify-between text-[13px]">
+            <span className="text-ink-muted">
+              Time zone
+            </span>
+
+            <span className="font-medium text-ink">
+              IST (UTC+05:30)
+            </span>
+          </div>
+
           <div className="flex justify-between border-t border-line pt-3 text-[13px]">
             <span className="text-ink-muted">
               File format
@@ -486,8 +583,10 @@ function ExportModal({
           )}
 
         <p className="text-xs leading-5 text-ink-muted">
-          Includes all 14 ledger columns. Map the CSV
-          fields to your accounting software&apos;s import
+          Includes 17 ledger columns with payment,
+          proof submission and AI verification
+          timestamps in IST. Map the CSV fields to
+          your accounting software&apos;s import
           configuration.
         </p>
       </div>
