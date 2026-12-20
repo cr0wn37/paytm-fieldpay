@@ -159,6 +159,8 @@ import {
   getSampleReceiptOptions,
 } from "../../lib/sampleReceipts";
 
+import FieldPayWatch from "../owner/FieldPayWatch";
+
 import {
   DRIVER_CONSENT_TEXT,
   DRIVER_CONSENT_ENGLISH,
@@ -784,6 +786,10 @@ function Header() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3">
+              <FieldPayWatch
+                key={`watch-${state.initializedAt}`}
+              />
+
               <FieldPayCopilot key={copilotSession} />
 
               <JudgeGuide />
@@ -3879,9 +3885,10 @@ const displayedDrivers = [
             isDriverOperational(driver);
 
           return (
-            <article
+           <article
               key={driver.id}
-              className="fieldpay-card p-5"
+              id={`fieldpay-driver-${driver.id}`}
+              className="fieldpay-card scroll-mt-24 p-5"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">

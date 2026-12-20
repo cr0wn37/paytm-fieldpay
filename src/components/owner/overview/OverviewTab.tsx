@@ -190,7 +190,7 @@ const registrationSuffix =
 
   return (
     <>
-      <section className="fieldpay-card overflow-hidden">
+      <section id="fieldpay-fuel-chart" className="fieldpay-card overflow-hidden">
         <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5 sm:px-6 sm:pt-6">
           <div>
             <div className="flex items-center gap-2">
