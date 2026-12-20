@@ -34,6 +34,7 @@ import {
   Clock3,
   Check,
   X,
+  Pencil,
 } from "lucide-react";
 
 import {
@@ -65,6 +66,12 @@ import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
 
 import { Modal } from "../../ui/Modal";
+
+import {
+  reviewMondayTopUps,
+  mondayReviewKey,
+  parseMondayAmount,
+} from "../../../lib/fundingEngine";
 
 // ============================================================
 // Fuel Intelligence
@@ -1018,14 +1025,77 @@ function BatchFunding() {
   } = useFieldPay();
 
   const {
-    preview,
-    bankBalance,
-    totalPendingDeductions,
-    alreadyFunded,
-    canFund,
-  } = useFundingSummary();
+  preview: basePreview,
+  bankBalance,
+  totalPendingDeductions,
+  alreadyFunded,
+  canFund,
+} = useFundingSummary();
 
-  const [open, setOpen] = useState(false);
+const [open, setOpen] = useState(false);
+
+const [editing, setEditing] =
+  useState<string | null>(null);
+
+const [drafts, setDrafts] = useState<
+  Record<string, string>
+>({});
+
+const edits = new Map<string, number>();
+
+let invalidAmount = false;
+
+for (const [driverId, raw] of Object.entries(
+  drafts
+)) {
+  const amount = parseMondayAmount(raw);
+
+  if (amount === undefined) {
+    invalidAmount = true;
+  } else {
+    edits.set(driverId, amount);
+  }
+}
+
+const {
+  batch: preview,
+  error: fundingError,
+} = reviewMondayTopUps(
+  state,
+  basePreview,
+  edits
+);
+
+const reviewError = invalidAmount
+  ? "Enter a valid amount with up to two decimal places."
+  : fundingError;
+
+const ownerChange =
+  preview.totalScheduledAmount -
+  basePreview.totalScheduledAmount;
+
+const reviewKey =
+  mondayReviewKey(basePreview);
+
+function resetRow(driverId: string) {
+  setDrafts((previous) => {
+    const next = { ...previous };
+
+    delete next[driverId];
+
+    return next;
+  });
+
+  if (editing === driverId) {
+    setEditing(null);
+  }
+}
+
+function closeBatch() {
+  setOpen(false);
+  setEditing(null);
+  setDrafts({});
+}
 
   const bank = state.merchant.bankAccount;
 
@@ -1183,24 +1253,33 @@ function BatchFunding() {
   );
 
   const canExecute =
-    !alreadyFunded &&
-    !shadowMode &&
-    !noFundingRequired &&
-    !insufficientFunds &&
-    eligibleEntries.length > 0 &&
-    (canFund || deductionsOnly);
+  !reviewError &&
+  !alreadyFunded &&
+  !shadowMode &&
+  !noFundingRequired &&
+  !insufficientFunds &&
+  eligibleEntries.length > 0 &&
+  (
+    canFund ||
+    deductionsOnly ||
+    basePreview.totalFundedAmount > bankBalance
+  );
 
-  function handleFunding() {
-    if (!canExecute) {
-      return;
-    }
-
-    const result = executeFunding("IMPS");
-
-    if (result.success) {
-      setOpen(false);
-    }
+function handleFunding() {
+  if (!canExecute) {
+    return;
   }
+
+  const result = executeFunding(
+    "IMPS",
+    edits,
+    reviewKey
+  );
+
+  if (result.success) {
+    closeBatch();
+  }
+}
 
   return (
     <>
@@ -1475,16 +1554,16 @@ function BatchFunding() {
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeBatch}
         title="Review Monday top-up"
-        description="Each wallet receives only the amount needed to reach its weekly target, after adjustments."
+        description="Review or edit individual top-ups for this week. Enter ₹0 to skip a driver. Saved weekly budgets remain unchanged."
         icon={<Landmark size={20} />}
         size="lg"
         footer={
           <>
             <Button
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={closeBatch}
             >
               Cancel
             </Button>
@@ -1497,8 +1576,9 @@ function BatchFunding() {
               {deductionsOnly
                 ? "Confirm adjustments"
                 : `Confirm ${formatCurrency(
-                    requiredTopUp
-                  )}`}
+                requiredTopUp,
+                requiredTopUp % 100 !== 0
+              )}`}
             </Button>
           </>
         }
@@ -1532,6 +1612,22 @@ function BatchFunding() {
             </div>
           </div>
 
+          {reviewError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50 p-3"
+            >
+              <AlertTriangle
+                size={16}
+                className="mt-0.5 shrink-0 text-rose-600"
+              />
+
+              <p className="text-xs leading-5 text-rose-700">
+                {reviewError}
+              </p>
+            </div>
+          )}
+
           {/* Driver Breakdown */}
 
           <div>
@@ -1548,7 +1644,7 @@ function BatchFunding() {
             <div className="overflow-hidden rounded-xl border border-line">
               {/* Desktop Header */}
 
-              <div className="hidden grid-cols-[1.5fr_1fr_1fr_1fr] gap-3 border-b border-line bg-slate-50 px-4 py-3 text-xs font-medium text-ink-muted sm:grid">
+              <div className="hidden grid-cols-[1.4fr_1fr_1fr_1.2fr] gap-3 border-b border-line bg-slate-50 px-4 py-3 text-xs font-medium text-ink-muted sm:grid">
                 <span>Driver</span>
 
                 <span className="text-right">
@@ -1567,39 +1663,54 @@ function BatchFunding() {
               {/* Driver Rows */}
 
               <div className="divide-y divide-line">
-                {preview.entries
+                {basePreview.entries
                 .filter((entry) =>
                   activeDrivers.some(
                     (driver) =>
                       driver.id === entry.driverId
                   )
                 )
-                .map((entry) => {
-                  const driver =
-                    state.drivers.find(
+                .map((original) => {
+                  const entry =
+                    preview.entries.find(
                       (item) =>
-                        item.id === entry.driverId
-                    );
+                        item.driverId === original.driverId
+                    ) ?? original;
+
+                  const id = entry.driverId;
+
+                  const driver = state.drivers.find(
+                    (item) => item.id === id
+                  );
 
                   const target =
-                    driver?.policy.weeklyBudget ??
-                    0;
+                    driver?.policy.weeklyBudget ?? 0;
+
+                  const changed =
+                    Object.prototype.hasOwnProperty.call(
+                      drafts,
+                      id
+                    );
 
                   const skipped =
                     entry.status === "SKIPPED";
 
                   const noTopUp =
-                    entry.actualFundedAmount ===
-                      0 &&
+                    !changed &&
+                    entry.actualFundedAmount === 0 &&
                     entry.deductionAmount === 0 &&
                     !skipped;
 
+                  const aboveTarget =
+                    changed &&
+                    !skipped &&
+                    entry.resultingBalance > target;
                   return (
                     <div
                       key={entry.id}
                       className="px-4 py-4"
                     >
-                      <div className="grid grid-cols-3 items-center gap-3 sm:grid-cols-[1.5fr_1fr_1fr_1fr]">
+                      <div className="grid grid-cols-3 items-center gap-3 sm:grid-cols-[1.4fr_1fr_1fr_1.2fr]">
                         <div className="col-span-3 min-w-0 sm:col-span-1">
                           <p className="text-[13px] font-medium text-ink">
                             {driver?.name ??
@@ -1646,27 +1757,149 @@ function BatchFunding() {
                             Top-up
                           </p>
 
-                          <p
-                            className={cn(
-                              "amount text-[13px] font-semibold",
+                          {editing === id ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <div className="flex min-w-0 items-center gap-1 rounded-lg border border-sky-400 bg-white px-2 py-1.5 focus-within:ring-2 focus-within:ring-sky-100">
+                                <span className="text-xs text-ink-muted">
+                                  ₹
+                                </span>
 
-                              entry.actualFundedAmount >
-                                0
-                                ? "text-emerald-700"
-                                : "text-ink-muted"
-                            )}
-                          >
-                            {entry.actualFundedAmount >
-                            0
-                              ? "+"
-                              : ""}
+                                <input
+                                  autoFocus
+                                  type="text"
+                                  inputMode="decimal"
+                                  aria-label={`Top-up for ${driver?.name}`}
+                                  value={
+                                    drafts[id] ??
+                                    String(
+                                      original.actualFundedAmount / 100
+                                    )
+                                  }
+                                  onFocus={(event) =>
+                                    event.target.select()
+                                  }
+                                  onChange={(event) => {
+                                    const value = event.target.value;
 
-                            {formatCurrency(
-                              entry.actualFundedAmount
-                            )}
-                          </p>
+                                    setDrafts((previous) => ({
+                                      ...previous,
+                                      [id]: value,
+                                    }));
+                                  }}
+                                  onKeyDown={(event) => {
+                                    if (event.key === "Enter") {
+                                      event.preventDefault();
+
+                                      if (!reviewError) {
+                                        setEditing(null);
+                                      }
+                                    }
+
+                                    if (event.key === "Escape") {
+                                      event.preventDefault();
+                                      event.stopPropagation();
+
+                                      resetRow(id);
+                                    }
+                                  }}
+                                  className="w-full min-w-0 max-w-[76px] bg-transparent text-right text-[13px] font-semibold text-ink outline-none"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                aria-label="Finish editing"
+                                disabled={!!reviewError}
+                                onClick={() => setEditing(null)}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 disabled:opacity-40"
+                              >
+                                <Check size={15} />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={
+                                original.status === "SKIPPED" ||
+                                !!reviewError
+                              }
+                              onClick={() => setEditing(id)}
+                              aria-label={`Edit top-up for ${driver?.name}`}
+                              className={cn(
+                                "group inline-flex items-center justify-end gap-2",
+
+                                "rounded-lg py-1 pl-2",
+
+                                "transition-colors hover:bg-sky-50",
+
+                                "disabled:cursor-default disabled:hover:bg-transparent"
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "amount whitespace-nowrap text-[13px] font-semibold",
+
+                                  entry.actualFundedAmount > 0
+                                    ? "text-emerald-700"
+                                    : "text-ink-muted"
+                                )}
+                              >
+                                {entry.actualFundedAmount > 0
+                                  ? "+"
+                                  : ""}
+
+                                {formatCurrency(
+                                  entry.actualFundedAmount,
+                                  entry.actualFundedAmount % 100 !== 0
+                                )}
+                              </span>
+
+                              {original.status !== "SKIPPED" && (
+                                <Pencil
+                                  size={13}
+                                  strokeWidth={1.8}
+                                  className="shrink-0 text-slate-400 transition-colors group-hover:text-paytm-navy"
+                                />
+                              )}
+                            </button>
+                          )}
+
+                          {changed && (
+                            <div className="mt-1 flex items-center justify-end gap-2">
+                              <span className="text-[10px] font-medium text-sky-700">
+                                Edited
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={() => resetRow(id)}
+                                className="text-[10px] font-medium text-ink-muted hover:text-paytm-navy hover:underline"
+                              >
+                                Reset
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
+
+                      {aboveTarget && !reviewError && (
+                        <div className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2">
+                          <AlertTriangle
+                            size={13}
+                            className="mt-0.5 shrink-0 text-amber-600"
+                          />
+
+                          <p className="text-[11px] leading-4 text-amber-800">
+                            Above weekly target by{" "}
+                            {formatCurrency(
+                              entry.resultingBalance - target,
+                              true
+                            )}
+                            . This exception applies only to
+                            the current batch.
+                          </p>
+                        </div>
+                      )}
 
                       {/* Individual adjustments */}
 
@@ -1707,7 +1940,8 @@ function BatchFunding() {
 
                           <span className="amount font-medium text-ink-secondary">
                             {formatCurrency(
-                              entry.resultingBalance
+                              entry.resultingBalance,
+                              entry.resultingBalance % 100 !== 0
                             )}
                           </span>
                         </div>
@@ -1749,7 +1983,7 @@ function BatchFunding() {
 
               {weeklyAllocation -
                 balanceOffset -
-                preview.totalScheduledAmount >
+                basePreview.totalScheduledAmount >
                 0 && (
                 <div className="flex items-center justify-between gap-3 text-[13px] text-ink-secondary">
                   <span>
@@ -1761,7 +1995,32 @@ function BatchFunding() {
                     {formatCurrency(
                       weeklyAllocation -
                         balanceOffset -
-                        preview.totalScheduledAmount
+                        basePreview.totalScheduledAmount
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {ownerChange !== 0 && (
+                <div className="flex items-center justify-between gap-3 text-[13px]">
+                  <span className="text-ink-secondary">
+                    One-time owner adjustments
+                  </span>
+
+                  <span
+                    className={cn(
+                      "amount font-medium",
+
+                      ownerChange > 0
+                        ? "text-amber-700"
+                        : "text-emerald-700"
+                    )}
+                  >
+                    {ownerChange > 0 ? "+" : "−"}
+
+                    {formatCurrency(
+                      Math.abs(ownerChange),
+                      true
                     )}
                   </span>
                 </div>
@@ -1802,7 +2061,8 @@ function BatchFunding() {
 
                 <span className="amount text-xl font-semibold text-paytm-navy">
                   {formatCurrency(
-                    requiredTopUp
+                    requiredTopUp,
+                    requiredTopUp % 100 !== 0
                   )}
                 </span>
               </div>
@@ -1813,7 +2073,8 @@ function BatchFunding() {
 
                   <span className="amount">
                     {formatCurrency(
-                      bankBalanceAfter
+                      bankBalanceAfter,
+                      bankBalanceAfter % 100 !== 0
                     )}
                   </span>
                 </div>
@@ -1839,6 +2100,7 @@ function BatchFunding() {
           )}
 
           {!canFund &&
+            !canExecute &&
             !insufficientFunds &&
             !deductionsOnly &&
             !noFundingRequired && (

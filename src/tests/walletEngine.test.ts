@@ -600,6 +600,170 @@ describe("Emergency unlocks", () => {
 // ============================================================
 
 describe("Monday batch funding", () => {
+
+  it("supports one-time custom Monday top-ups", () => {
+  const state = createInitialState(REFERENCE);
+
+  const bankBalance =
+    state.merchant.bankAccount.availableBalance;
+
+  const edits = new Map([
+    ["DRV-001", 0],
+    ["DRV-002", toPaise(1000)],
+    ["DRV-003", toPaise(2000)],
+  ]);
+
+  const result = runMondayBatch(
+    state,
+    "IMPS",
+    REFERENCE,
+    edits
+  );
+
+  if (!result.success) {
+    throw new Error(result.message);
+  }
+
+  expect(
+    result.batch.totalFundedAmount
+  ).toBe(toPaise(8050));
+
+  expect(
+    result.state.merchant.bankAccount.availableBalance
+  ).toBe(bankBalance - toPaise(8050));
+
+  expect(
+    result.state.drivers[0].wallet.balance
+  ).toBe(toPaise(3850));
+
+  expect(
+    result.state.drivers[2].wallet.balance
+  ).toBe(toPaise(7100));
+
+  expect(
+    result.state.drivers[2].policy.weeklyBudget
+  ).toBe(toPaise(6500));
+
+  const duplicate = runMondayBatch(
+    result.state,
+    "IMPS",
+    REFERENCE,
+    edits
+  );
+
+  expect(duplicate.success).toBe(false);
+});
+
+it("rejects invalid custom funding amounts", () => {
+  const state = createInitialState(REFERENCE);
+
+  for (const amount of [
+    -1,
+    0.5,
+    NaN,
+    Infinity,
+    toPaise(200000),
+  ]) {
+    const result = runMondayBatch(
+      state,
+      "IMPS",
+      REFERENCE,
+      new Map([["DRV-003", amount]])
+    );
+
+    expect(result.success).toBe(false);
+  }
+
+  state.merchant.bankAccount.availableBalance =
+    toPaise(9980);
+
+  const insufficient = runMondayBatch(
+    state,
+    "IMPS",
+    REFERENCE,
+    new Map([
+      ["DRV-003", toPaise(1401)],
+    ])
+  );
+
+  expect(insufficient.success).toBe(false);
+
+  const staleReview = runMondayBatch(
+    state,
+    "IMPS",
+    REFERENCE,
+    new Map(),
+    "outdated-review"
+  );
+
+  expect(staleReview.success).toBe(false);
+});
+
+it("preserves deductions during custom funding", () => {
+  const state = createInitialState(REFERENCE);
+
+  const deduction = scheduleDeduction(
+    state,
+    "TXN-1010",
+    toPaise(600),
+    "Receipt mismatch.",
+    REFERENCE
+  );
+
+  if (!deduction.success) {
+    throw new Error(deduction.message);
+  }
+
+  // Skip Ramesh this week.
+
+  const skipped = runMondayBatch(
+    deduction.state,
+    "IMPS",
+    REFERENCE,
+    new Map([["DRV-003", 0]])
+  );
+
+  if (!skipped.success) {
+    throw new Error(skipped.message);
+  }
+
+  expect(
+    skipped.state.scheduledDeductions[0]
+      .remainingAmount
+  ).toBe(toPaise(600));
+
+  expect(
+    skipped.batch.totalDeductions
+  ).toBe(0);
+
+  // Custom net credit with deduction.
+
+  const funded = runMondayBatch(
+    deduction.state,
+    "IMPS",
+    REFERENCE,
+    new Map([
+      ["DRV-003", toPaise(700)],
+    ])
+  );
+
+  if (!funded.success) {
+    throw new Error(funded.message);
+  }
+
+  expect(
+    funded.batch.totalDeductions
+  ).toBe(toPaise(600));
+
+  expect(
+    funded.state.drivers[2].wallet.balance
+  ).toBe(toPaise(5800));
+
+  expect(
+    funded.batch.totalFundedAmount
+  ).toBe(toPaise(9280));
+});
+
   it("calculates smart top-ups for all five wallets", () => {
     const state = createInitialState(REFERENCE);
 

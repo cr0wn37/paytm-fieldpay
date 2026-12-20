@@ -137,8 +137,10 @@ export interface FieldPayContextValue {
   ) => EmergencyOperationResult;
 
   executeFunding: (
-    rail?: FundingRail
-  ) => FundingOperationResult;
+  rail?: FundingRail,
+  edits?: ReadonlyMap<string, Money>,
+  reviewedKey?: string
+) => FundingOperationResult;
 
   createDeduction: (
     transactionId: string,
@@ -743,50 +745,55 @@ export function FieldPayProvider({
   );
 
   // ==========================================================
-  // Monday Batch Funding
-  // ==========================================================
+// Monday Batch Funding
+// ==========================================================
 
-  const executeFunding = useCallback(
-    (
-      rail: FundingRail = "IMPS"
-    ): FundingOperationResult => {
-      const current = stateRef.current;
+const executeFunding = useCallback(
+  (
+    rail: FundingRail = "IMPS",
+    edits?: ReadonlyMap<string, Money>,
+    reviewedKey?: string
+  ): FundingOperationResult => {
+    const current = stateRef.current;
 
-      if (!current || resettingRef.current) {
-        return {
-          success: false,
-          message: "Application is unavailable.",
-        };
-      }
+    if (!current || resettingRef.current) {
+      return {
+        success: false,
+        message: "Application is unavailable.",
+      };
+    }
 
-      const result = runMondayBatch(
-        current,
-        rail
+    const result = runMondayBatch(
+      current,
+      rail,
+      undefined,
+      edits,
+      reviewedKey
+    );
+
+    if (result.success) {
+      commitState({
+        type: "REPLACE_STATE",
+        payload: result.state,
+      });
+
+      showToast(
+        "SUCCESS",
+        "Monday funding completed",
+        "Eligible driver wallets have been updated."
       );
+    } else {
+      showToast(
+        "ERROR",
+        "Funding unavailable",
+        result.message
+      );
+    }
 
-      if (result.success) {
-        commitState({
-          type: "REPLACE_STATE",
-          payload: result.state,
-        });
-
-        showToast(
-          "SUCCESS",
-          "Monday funding completed",
-          "Eligible driver wallets have been updated."
-        );
-      } else {
-        showToast(
-          "ERROR",
-          "Funding unavailable",
-          result.message
-        );
-      }
-
-      return result;
-    },
-    [commitState, showToast]
-  );
+    return result;
+  },
+  [commitState, showToast]
+);
 
   // ==========================================================
   // Expense Deductions

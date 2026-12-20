@@ -495,6 +495,208 @@ export function hasCompletedMondayBatch(
   );
 }
 
+export type MondayEdits = ReadonlyMap<string, Money>;
+
+export function parseMondayAmount(
+  raw: string
+): Money | undefined {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+    return undefined;
+  }
+
+  const [whole, fraction = ""] = raw.split(".");
+
+  const paise =
+    Number(whole) * 100 +
+    Number(fraction.padEnd(2, "0"));
+
+  return Number.isSafeInteger(paise)
+    ? paise
+    : undefined;
+}
+
+export function mondayReviewKey(
+  batch: FundingBatch
+): string {
+  return JSON.stringify([
+    batch.merchantId,
+    batch.fundingWeek,
+    batch.fundingRail,
+
+    batch.entries.map((entry) => [
+      entry.driverId,
+      entry.walletId,
+      entry.previousBalance,
+      entry.scheduledAmount,
+      entry.deductionAmount,
+      entry.actualFundedAmount,
+      entry.status,
+    ]),
+  ]);
+}
+
+export function reviewMondayTopUps(
+  state: FieldPayState,
+  base: FundingBatch,
+  edits: MondayEdits
+): {
+  batch: FundingBatch;
+  error: string | null;
+} {
+  if (edits.size === 0) {
+    return {
+      batch: base,
+      error: null,
+    };
+  }
+
+  const entries = [...base.entries];
+
+  for (const [driverId, netAmount] of edits) {
+    const index = entries.findIndex(
+      (entry) => entry.driverId === driverId
+    );
+
+    const entry = entries[index];
+
+    const driver = state.drivers.find(
+      (item) => item.id === driverId
+    );
+
+    if (
+      !entry ||
+      !driver ||
+      !driver.isActive ||
+      !driver.wallet.isActive ||
+      driver.wallet.id !== entry.walletId ||
+      entry.status === "SKIPPED" ||
+      driver.wallet.kycStatus !== "FULL_KYC_VERIFIED"
+    ) {
+      return {
+        batch: base,
+        error:
+          "A wallet is no longer eligible. Review the batch again.",
+      };
+    }
+
+    if (
+      !Number.isSafeInteger(netAmount) ||
+      netAmount < 0
+    ) {
+      return {
+        batch: base,
+        error: "Enter a valid top-up amount.",
+      };
+    }
+
+    // Explicit ₹0 skips funding and preserves deductions.
+
+    if (netAmount === 0) {
+      entries[index] = {
+        ...entry,
+
+        scheduledAmount: 0,
+        deductionAmount: 0,
+        actualFundedAmount: 0,
+
+        resultingBalance: entry.previousBalance,
+
+        status: "SKIPPED",
+
+        reason:
+          "Skipped by owner. Pending deductions carry forward.",
+      };
+
+      continue;
+    }
+
+    if (netAmount === entry.actualFundedAmount) {
+      continue;
+    }
+
+    // The edited amount is the final wallet credit.
+
+    const grossAmount =
+      netAmount + entry.deductionAmount;
+
+    const capacity =
+      getWalletAvailableCapacity(driver.wallet);
+
+    if (
+      !Number.isSafeInteger(grossAmount) ||
+      grossAmount > capacity
+    ) {
+      return {
+        batch: base,
+        error:
+          `${driver.name}'s top-up exceeds the wallet capacity after adjustments.`,
+      };
+    }
+
+    entries[index] = {
+      ...entry,
+
+      scheduledAmount: grossAmount,
+
+      actualFundedAmount: netAmount,
+
+      resultingBalance:
+        entry.previousBalance + netAmount,
+
+      status: "SUCCESS",
+
+      reason: "One-time owner-adjusted top-up.",
+    };
+  }
+
+  const totalScheduledAmount = sumMoney(
+    entries.map((entry) => entry.scheduledAmount)
+  );
+
+  const totalDeductions = sumMoney(
+    entries.map((entry) => entry.deductionAmount)
+  );
+
+  const totalFundedAmount = sumMoney(
+    entries.map((entry) => entry.actualFundedAmount)
+  );
+
+  if (
+    !Number.isSafeInteger(totalScheduledAmount) ||
+    !Number.isSafeInteger(totalDeductions) ||
+    !Number.isSafeInteger(totalFundedAmount)
+  ) {
+    return {
+      batch: base,
+      error: "Invalid batch total.",
+    };
+  }
+
+  return {
+    error: null,
+
+    batch: {
+      ...base,
+
+      entries,
+
+      totalScheduledAmount,
+      totalDeductions,
+      totalFundedAmount,
+
+      status: entries.every(
+        (entry) => entry.status === "SKIPPED"
+      )
+        ? "SKIPPED"
+        : entries.some(
+              (entry) => entry.status !== "SUCCESS"
+            )
+          ? "PARTIAL"
+          : "SUCCESS",
+    },
+  };
+}
+
 // ============================================================
 // Execute Monday Batch Funding
 // ============================================================
@@ -502,7 +704,9 @@ export function hasCompletedMondayBatch(
 export function runMondayBatch(
   state: FieldPayState,
   rail: FundingRail = "IMPS",
-  reference: ISODateTime = nowISO()
+  reference: ISODateTime = nowISO(),
+  edits: MondayEdits = new Map(),
+  reviewedKey?: string
 ): FundingOperationResult {
   if (state.operatingMode !== "WALLET") {
     return {
@@ -520,11 +724,35 @@ export function runMondayBatch(
     };
   }
 
-  const batch = previewMondayBatch(
-    state,
-    rail,
-    reference
-  );
+ const base = previewMondayBatch(
+  state,
+  rail,
+  reference
+);
+
+if (
+  reviewedKey !== undefined &&
+  reviewedKey !== mondayReviewKey(base)
+) {
+  return {
+    success: false,
+    message:
+      "Wallet balances or funding details changed. Reopen the batch to review it.",
+  };
+}
+
+const { batch, error } = reviewMondayTopUps(
+  state,
+  base,
+  edits
+);
+
+if (error) {
+  return {
+    success: false,
+    message: error,
+  };
+}
 
   if (batch.status === "SKIPPED") {
   return {
